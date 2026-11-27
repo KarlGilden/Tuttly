@@ -1,0 +1,16 @@
+2026-11-27 12:47:35,104 USER: hallo!
+2026-11-27 12:47:35,104 TUTOR: Hallo! Wie geht’s dir?
+2026-11-27 12:49:18,729 USER: hallo
+2026-11-27 12:49:18,729 TUTOR: Hallo! Wie kann ich dir helfen?
+2026-11-27 12:51:51,311 USER: hallo!
+2026-11-27 12:51:51,311 TUTOR: Hallo! Wie kann ich dir helfen?
+2026-11-27 12:52:51,516 USER: Ich moechte deine Hilfe um deutsch zu lernen
+2026-11-27 12:52:51,516 TUTOR: Gern! Ich helfe dir beim Deutschlernen. Wir können zusammen lesen, schreiben, Grammatik üben oder einfach sprechen. Was möchtest du zuerst üben?
+2026-11-27 12:52:51,516 CORRECTION: Ich moechte deine Hilfe um deutsch zu lernen → Ich möchte deine Hilfe, um Deutsch zu lernen | The verb form should be 'möchte', and 'um ... zu' is the correct construction here. 'Deutsch' is capitalized as a noun/substantive in German.
+2026-11-27 12:55:06,673 USER: erst erzaehle ich dir ueber mein Tag heute. Ich habe aufgewacht, meine wohnung aufgeraeumt und ein Paar Sachen bei Edeka gekauft
+2026-11-27 12:55:06,673 TUTOR: Klar — erzähl mir gern mehr über deinen Tag. Was hast du nach dem Aufräumen noch gemacht?
+2026-11-27 12:55:06,673 CORRECTION: erst erzaehle ich dir ueber mein Tag heute. → Zuerst erzähle ich dir von meinem Tag heute. | “mein Tag” needs the dative after “von” here, and “zuerst” sounds more natural than “erst” in this context.
+2026-11-27 12:55:06,673 CORRECTION: Ich habe aufgewacht → Ich bin aufgewacht | With “aufwachen,” German uses “sein” as the auxiliary verb.
+2026-11-27 12:55:06,673 CORRECTION: meine wohnung → meine Wohnung | Nouns are capitalized in German.
+2026-11-27 12:55:06,673 CORRECTION: aufgeraeumt → aufgeräumt | The umlaut is needed in standard German spelling.
+2026-11-27 12:55:06,673 CORRECTION: ein Paar Sachen → ein paar Sachen | Here it means “some/a few,” so it is written in lower case.

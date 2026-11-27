@@ -1,62 +1,76 @@
 import argparse
 import json
+import logging
 import os
 import sys
 
 from dotenv import load_dotenv
 
 from pathlib import Path
+from chat_logger import close_log_terminal, setup_chat_logging
+from src.models.chat.session import Session
+from src.models.kernel import Kernel
+from src.models.tutor import Tutor, create_model
 
-from tutor import create_model, review
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
 def main() -> int:
+     # Configure logging...
+    logger, terminal = setup_chat_logging()
     
-    parser = argparse.ArgumentParser(description="Single-turn German tutor experiment")
-    parser.add_argument("--provider", choices=["ollama", "openai"], default="openai")
-    parser.add_argument("--model", help="Model name; or set OLLAMA_MODEL / OPENAI_MODEL")
-    parser.add_argument("--text", help="Message; otherwise prompt once in the terminal")
-    parser.add_argument("--timeout", type=float, default=120)
-    parser.add_argument("--json", action="store_true", help="Print complete structured output")
-    parser.add_argument("--debug", action="store_true", help="Include provider error details")
-    
-    args = parser.parse_args()
-    
-    model_name = args.model or os.getenv(f"{args.provider.upper()}_MODEL")
-    
-    if not model_name:
-        parser.error("Specify --model or set the provider's MODEL environment variable.")
-        
-    if args.timeout <= 0:
-        parser.error("--timeout must be positive.")
-
     try:
-        text = args.text if args.text is not None else input("You: ")
+        parser = argparse.ArgumentParser(description="Single-turn German tutor experiment")
+        parser.add_argument("--provider", choices=["ollama", "openai"], default="openai")
+        parser.add_argument("--model", help="Model name; or set OLLAMA_MODEL / OPENAI_MODEL")
+        parser.add_argument("--text", help="Message; otherwise prompt once in the terminal")
+        parser.add_argument("--timeout", type=float, default=120)
+        parser.add_argument("--json", action="store_true", help="Print complete structured output")
+        parser.add_argument("--debug", action="store_true", help="Include provider error details")
         
-        if not text.strip():
-            parser.error("Enter a nonblank message.")
+        args = parser.parse_args()
+        
+        model_name = args.model or os.getenv(f"{args.provider.upper()}_MODEL")
+        
+        if not model_name:
+            parser.error("Specify --model or set the provider's MODEL environment variable.")
             
+        if args.timeout <= 0:
+            parser.error("--timeout must be positive.")
+            
+        session = Session(title="Talking about my day")
+        
         model = create_model(
             args.provider, model_name, args.timeout,
             os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
         )
-        
-        result = review(model, text)
-        
-        if args.json:
-            print(result.model_dump_json(indent=2))
-        else:
+                    
+        kernel = Kernel(model)
+        tutor = Tutor(kernel, session, logger)
+            
+        while True:
+            text = input("\nYou: ").strip()
+
+            if text.lower() == "/exit":
+                break
+
+            if not text:
+                continue
+            
+            result = tutor.get_chat_response(text)
+            
             print(f"\nTutor: {result.reply}")
             print("\n[Corrections — developer view; not part of the tutor reply]")
             print(json.dumps(
                 [item.model_dump() for item in result.corrections],
                 ensure_ascii=False, indent=2,
             ))
-            
+                
         return 0
+    
     except (EOFError, KeyboardInterrupt):
         print("\nCancelled.", file=sys.stderr)
+        
         return 130
     except Exception as exc:
         print(
@@ -70,7 +84,9 @@ def main() -> int:
             print(str(exc), file=sys.stderr)
             
         return 1
-
+    finally:
+        close_log_terminal(terminal)
+        logging.shutdown()
 
 if __name__ == "__main__":
     raise SystemExit(main())
