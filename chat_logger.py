@@ -15,7 +15,7 @@ def setup_chat_logging(
     logger.propagate = False
 
     if not logger.handlers:
-        handler = logging.FileHandler(path, encoding="utf-8")
+        handler = logging.FileHandler(path, encoding="utf-8", mode="w")
         handler.setFormatter(
             logging.Formatter("%(asctime)s %(message)s")
         )

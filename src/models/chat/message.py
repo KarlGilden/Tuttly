@@ -4,7 +4,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.models.chat.token_usage import TokenUsage
+from src.models.analytics.token_usage import TokenUsage
 from src.utils.date_time import utc_now
 
 

@@ -3,14 +3,22 @@ import os
 
 from pydantic import BaseModel
 
+from src.models.analytics.token_usage import GenerationMetadata
 from src.models.chat.message import Message
 from src.models.chat.session import Session
+from src.models.correction import Correction
 from src.models.kernel import Kernel
-from src.models.tutor_output import TutorOutput
 from src.prompt import SYSTEM_PROMPT
 
+class TutorContent(BaseModel):
+    reply: str
+    corrections: list[Correction]
+
+class TutorOutput(TutorContent):
+    metadata: GenerationMetadata
+
 class Tutor:
-    def __init__(self, kernel: Kernel[TutorOutput], session: Session, logger: Logger) -> None:
+    def __init__(self, kernel: Kernel[TutorContent], session: Session, logger: Logger) -> None:
         self.kernel = kernel
         self.session = session
         self.logger = logger
@@ -31,25 +39,20 @@ class Tutor:
         ]
         
         result = self.kernel.invoke(messages)
-        
-        self.session.add_message(Message(role="user", text=text))
-        self.session.add_message(Message(role="assistant", text=result.reply))
-        self.session.add_correction(result.corrections)
-        
-        self.logger.info("USER: %s", text)
-        self.logger.info("TUTOR: %s", result.reply)
+        content = self.validate_output(result.content, text)
 
-        for correction in result.corrections:
-            self.logger.info(
-                "CORRECTION: %s → %s | %s",
-                correction.original,
-                correction.corrected,
-                correction.explanation,
-            )
-        return self.validate_output(result, text)
+        self.session.add_message(Message(role="user", text=text))
+        self.session.add_message(Message(role="assistant", text=content.reply))
+        self.session.add_correction(content.corrections)
+                    
+        return TutorOutput(
+            reply=content.reply,
+            corrections=content.corrections,
+            metadata=result.metadata,
+        )
     
-    def validate_output(self, value: object, user_text: str) -> TutorOutput:
-        output = TutorOutput.model_validate(value)
+    def validate_output(self, value: object, user_text: str) -> TutorContent:
+        output = TutorContent.model_validate(value)
         if not output.reply.strip():
             raise ValueError("Model returned an empty reply.")
         for correction in output.corrections:
@@ -73,7 +76,7 @@ def create_model(provider: str, model_name: str, timeout: float, base_url: str):
             num_predict=2048,
             client_kwargs={"timeout": timeout},
         )
-        return model.with_structured_output(TutorOutput, method="json_schema")
+        return model.with_structured_output(TutorOutput, method="json_schema", include_raw=True,)
 
     if provider == "openai":
         if not os.getenv("OPENAI_API_KEY"):
@@ -87,7 +90,7 @@ def create_model(provider: str, model_name: str, timeout: float, base_url: str):
             max_completion_tokens=4096,
         )
         return model.with_structured_output(
-            TutorOutput, method="json_schema", strict=True
+            TutorContent, method="json_schema", include_raw=True,
         )
     raise ValueError(f"Unsupported provider: {provider}")
 

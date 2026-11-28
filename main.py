@@ -1,5 +1,4 @@
 import argparse
-import json
 import logging
 import os
 import sys
@@ -10,13 +9,13 @@ from pathlib import Path
 from chat_logger import close_log_terminal, setup_chat_logging
 from src.models.chat.session import Session
 from src.models.kernel import Kernel
-from src.models.tutor import Tutor, create_model
+from src.models.tutor import Tutor, TutorContent, create_model
 
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
 def main() -> int:
-     # Configure logging...
+    # Configure logging...
     logger, terminal = setup_chat_logging()
     
     try:
@@ -45,7 +44,7 @@ def main() -> int:
             os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
         )
                     
-        kernel = Kernel(model)
+        kernel = Kernel[TutorContent](model, args.provider, model_name, logger)
         tutor = Tutor(kernel, session, logger)
             
         while True:
@@ -60,11 +59,16 @@ def main() -> int:
             result = tutor.get_chat_response(text)
             
             print(f"\nTutor: {result.reply}")
-            print("\n[Corrections — developer view; not part of the tutor reply]")
-            print(json.dumps(
-                [item.model_dump() for item in result.corrections],
-                ensure_ascii=False, indent=2,
-            ))
+            
+            for correction in result.corrections:
+                    logger.info(
+                        "CORRECTION: %s → %s | %s",
+                        correction.original,
+                        correction.corrected,
+                        correction.explanation,
+                    )
+                    
+            logger.info(f"input: {result.metadata.input_tokens} | output: {result.metadata.output_tokens}")
                 
         return 0
     
