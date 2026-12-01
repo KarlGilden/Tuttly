@@ -5,11 +5,8 @@ from dotenv import load_dotenv
 
 # Adjust these imports to your project.
 from chat_logger import setup_chat_logging
-from evaluations.eval import run_evaluations
-from src.models.chat.session import Session
-from src.models.kernel import Kernel
-from src.models.tutor import Tutor, TutorContent, create_model
-
+from evaluations.corrections.eval import run_evaluations
+from src.models.model import Model
 
 def main() -> None:
     load_dotenv()
@@ -28,31 +25,14 @@ def main() -> None:
     )
 
     try:
-        model = create_model(
+        model = Model(
             provider=provider,
             model_name=model_name,
             timeout=120,
-            base_url=os.getenv(
-                "OLLAMA_BASE_URL",
-                "http://localhost:11434",
-            ),
+            base_url="http://localhost:11434",
         )
-
-        kernel = Kernel[TutorContent](
-            model=model,
-            provider=provider,
-            model_name=model_name,
-            logger=logger,
-        )
-
-        def make_tutor() -> Tutor:
-            return Tutor(
-                kernel=kernel,
-                session=Session(target_language="de"),
-                logger=logger,
-            )
-
-        run_evaluations(make_tutor)
+        
+        run_evaluations(model, logger)
 
     finally:
         logging.shutdown()
