@@ -47,6 +47,24 @@ Update the configured PEM key when Clerk rotates the signing key.
 
 See the [Clerk authentication research notes](docs/clerk-auth-research.md).
 
+## Browser sign-in test
+
+Install the project's Python requirements. Use [`.env.example`](.env.example)
+as a reference for your root `.env` and set `CLERK_PUBLISHABLE_KEY` to your
+Clerk development instance's publishable key. Start the client from the
+project root:
+
+```powershell
+python -m uvicorn client.app:app --host 127.0.0.1 --port 5173 --env-file .env
+```
+
+Open [http://localhost:5173](http://localhost:5173) to sign in or sign out.
+Sign-in works with just the browser client and Clerk. To verify that FastAPI
+accepts the token, configure and start the API as described above, include
+`http://localhost:5173` in `CLERK_AUTHORIZED_PARTIES`, and select **Check session
+API**. Use the same Clerk instance in the browser and on the server. If you
+configured the API through `.env`, add `--env-file .env` to its Uvicorn command.
+
 Set `TEST_DATABASE_URL` to a separate PostgreSQL database where your test
 role can create schemas, then run `python -m unittest discover -s tests -v`.
 The session integration tests create and drop their own schemas. They are

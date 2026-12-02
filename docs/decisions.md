@@ -2,6 +2,8 @@
 
 ## Framework-specific decisions
 
+- Use Clerk's prebuilt sign-in UI in the local browser test client. Configure the browser with the publishable key and obtain the active session token from Clerk when testing the FastAPI endpoint. [Clerk JavaScript quickstart](https://clerk.com/docs/js-frontend/getting-started/quickstart)
+
 - Require Clerk bearer session tokens through a FastAPI security dependency on user-owned routes. Verify the signature and authorized origin with Clerk's Python SDK, then validate the issuer and session claims before resolving a user. [Clerk Python guide](https://clerk.com/articles/how-to-add-authentication-to-a-python-backend)
 
 - Consult the official FastAPI documentation when implementing dependency injection, HTTP error handling, or database integration. Resolve user identity with `Depends`, use a yield dependency to close request-scoped database connections, and return expected HTTP failures with `HTTPException`. [Dependencies](https://fastapi.tiangolo.com/tutorial/dependencies/) · [Dependencies with yield](https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-with-yield/) · [Handling errors](https://fastapi.tiangolo.com/tutorial/handling-errors/) · [SQL databases](https://fastapi.tiangolo.com/tutorial/sql-databases/)
@@ -11,6 +13,8 @@
 - Configure model providers through a FastAPI dependency when an endpoint needs generation. Session endpoints depend only on the session repository and user identity.
 
 ## Generic decisions
+
+- Document local configuration in the root `.env.example` with blank credential values. Group settings by the entry point or check that uses them.
 
 - Use `user` for ownership in code, filenames, and the schema. Map authenticated identities to stable internal user UUIDs through a unique `provider_user_id` column. Keep provider-specific verification at the authentication boundary and use provider-neutral identifiers in routes, services, repositories, and persistence. Preserve existing ownership records when migrating the schema.
 
