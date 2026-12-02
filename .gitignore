@@ -4,5 +4,6 @@ __pycache__/
 *.pyc
 .agents
 reqs.md
-/docs
+/docs/*
+!/docs/decisions.md
 dbschema.md

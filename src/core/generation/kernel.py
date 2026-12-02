@@ -6,7 +6,7 @@ from typing import Any, Generic, TypeVar
 from langchain_core.language_models import LanguageModelInput
 from langchain_core.runnables import Runnable
 
-from src.models.analytics.token_usage import GenerationMetadata
+from ..models.analytics.token_usage import GenerationMetadata
 
 T = TypeVar("T")
 

@@ -4,10 +4,10 @@ from logging import Logger
 from pathlib import Path
 
 from evaluations.corrections.cases import CASES
-from src.models.chat.session import Session
-from src.models.kernel import Kernel
-from src.models.model import Model
-from src.models.tutor import ChatbotContent, ReviewerContent, Tutor
+from src.core.generation.kernel import Kernel
+from src.core.generation.model import Model
+from src.core.models.chat.session import Session
+from src.core.services.tutor_service import ChatbotContent, ReviewerContent, TutorService
 
 
 def run_evaluations(
@@ -38,7 +38,7 @@ def run_evaluations(
                     logger=logger,
                 )  
                  
-                tutor = Tutor(
+                tutor = TutorService(
                     chatbot=chatbot,
                     reviewer=reviewer,
                     session=Session(target_language="de"),

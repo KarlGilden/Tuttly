@@ -1,13 +1,15 @@
 from logging import Logger
+from typing import Self
 
 from pydantic import BaseModel
 
-from src.models.analytics.token_usage import GenerationMetadata
-from src.models.chat.message import Message
-from src.models.chat.session import Session
-from src.models.correction import Correction
-from src.models.kernel import Kernel
-from src.prompt import CHATBOT_PROMPT, REVIEW_PROMPT
+from ..generation.prompt import CHATBOT_PROMPT, REVIEW_PROMPT
+from ..generation.kernel import Kernel
+from ..generation.model import Model
+from ..models.analytics.token_usage import GenerationMetadata
+from ..models.chat.message import Message
+from ..models.chat.session import Session
+from ..models.review.correction import Correction
 
 class ChatbotContent(BaseModel):
     reply: str
@@ -22,12 +24,32 @@ class TutorMetadata(BaseModel):
 class TutorOutput(ChatbotContent, ReviewerContent):
     metadata: TutorMetadata
 
-class Tutor:
+class TutorService:
     def __init__(self, chatbot: Kernel[ChatbotContent], reviewer: Kernel[ReviewerContent], session: Session, logger: Logger) -> None:
         self.chatbot = chatbot
         self.reviewer = reviewer
         self.session = session
         self.logger = logger
+
+    @classmethod
+    def from_provider(
+        cls,
+        *,
+        provider: str,
+        model_name: str,
+        timeout: float,
+        ollama_base_url: str,
+        logger: Logger,
+        session_title: str | None = None,
+    ) -> Self:
+        model = Model(provider, model_name, timeout, ollama_base_url)
+        chatbot = Kernel[ChatbotContent](
+            model.with_structured_output(ChatbotContent), provider, model_name, logger
+        )
+        reviewer = Kernel[ReviewerContent](
+            model.with_structured_output(ReviewerContent), provider, model_name, logger
+        )
+        return cls(chatbot, reviewer, Session(title=session_title), logger)
         
     def get_chat_response(self, text: str) -> TutorOutput:
         if not text.strip():

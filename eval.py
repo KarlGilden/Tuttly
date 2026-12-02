@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 # Adjust these imports to your project.
 from chat_logger import setup_chat_logging
 from evaluations.corrections.eval import run_evaluations
-from src.models.model import Model
+from src.core.generation.model import Model
 
 def main() -> None:
     load_dotenv()

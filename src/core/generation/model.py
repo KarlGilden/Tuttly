@@ -1,6 +1,9 @@
 import os
+from typing import Any, cast
 
+from langchain_core.language_models import LanguageModelInput
 from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.runnables import Runnable
 from pydantic import BaseModel
 
 
@@ -44,9 +47,13 @@ class Model:
         else:
             raise ValueError(f"Unsupported provider: {provider}")
 
-    def with_structured_output(self, schema: type[BaseModel]):
-        return self.client.with_structured_output(
+    def with_structured_output(
+        self, schema: type[BaseModel]
+    ) -> Runnable[LanguageModelInput, dict[str, Any]]:
+        model = self.client.with_structured_output(
             schema,
             method="json_schema",
             include_raw=True,
         )
+        # LangChain returns a dictionary when include_raw is true.
+        return cast("Runnable[LanguageModelInput, dict[str, Any]]", model)

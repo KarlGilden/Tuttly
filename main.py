@@ -7,9 +7,7 @@ from dotenv import load_dotenv
 
 from pathlib import Path
 from chat_logger import close_log_terminal, setup_chat_logging
-from src.models.chat.session import Session
-from src.models.kernel import Kernel
-from src.models.tutor import Tutor, TutorContent, create_model
+from src.core.services.tutor_service import TutorService
 
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
@@ -37,15 +35,14 @@ def main() -> int:
         if args.timeout <= 0:
             parser.error("--timeout must be positive.")
             
-        session = Session(title="Talking about my day")
-        
-        model = create_model(
-            args.provider, model_name, args.timeout,
-            os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
+        tutor = TutorService.from_provider(
+            provider=args.provider,
+            model_name=model_name,
+            timeout=args.timeout,
+            ollama_base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
+            logger=logger,
+            session_title="Talking about my day",
         )
-                    
-        kernel = Kernel[TutorContent](model, args.provider, model_name, logger)
-        tutor = Tutor(kernel, session, logger)
             
         while True:
             text = input("\nYou: ").strip()
@@ -68,7 +65,18 @@ def main() -> int:
                         correction.explanation,
                     )
                     
-            logger.info(f"input: {result.metadata.input_tokens} | output: {result.metadata.output_tokens}")
+            chatbot = result.metadata.chatbot
+            review = result.metadata.review
+            logger.info(
+                "Chatbot tokens | input: %s | output: %s",
+                chatbot.input_tokens,
+                chatbot.output_tokens,
+            )
+            logger.info(
+                "Review tokens | input: %s | output: %s",
+                review.input_tokens,
+                review.output_tokens,
+            )
                 
         return 0
     

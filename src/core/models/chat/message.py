@@ -4,8 +4,8 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.models.analytics.token_usage import TokenUsage
-from src.utils.date_time import utc_now
+from ....utils.date_time import utc_now
+from ..analytics.token_usage import TokenUsage
 
 
 class Message(BaseModel):

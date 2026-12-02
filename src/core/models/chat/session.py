@@ -3,9 +3,9 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.models.chat.message import Message
-from src.models.correction import Correction
-from src.utils.date_time import utc_now
+from ....utils.date_time import utc_now
+from ..review.correction import Correction
+from .message import Message
 
 
 class Session(BaseModel):

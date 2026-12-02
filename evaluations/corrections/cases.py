@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from src.models.correction import MistakeCategory
+from core.models.review.correction import MistakeCategory
 
 
 @dataclass(frozen=True)

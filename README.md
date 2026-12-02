@@ -1,8 +1,9 @@
 # Tuttly console tutor
 
 Minimal Python/LangChain experiment: one German input, one natural German reply,
-and a separate list of corrections with English explanations. No chat history,
-database, API, tools, agents or RAG. Corrections are printed for inspection only.
+and a separate list of corrections with English explanations. The console
+prototype prints corrections for inspection. The local FastAPI service stores
+German sessions in PostgreSQL.
 
 ## Setup
 
@@ -16,6 +17,27 @@ python -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
+
+## Local sessions API
+
+Run [the sessions migration](migrations/001_sessions.sql) once in the Neon SQL
+Editor for your development database. Set `DATABASE_URL` in your shell to the
+Neon PostgreSQL connection string, then start the API on loopback:
+
+```powershell
+python -m uvicorn src.api:app --host 127.0.0.1
+```
+
+Open [the interactive API docs](http://127.0.0.1:8000/docs) to create a
+session with `POST /sessions` (empty body), list recent sessions with
+`GET /sessions`, or reopen a transcript with `GET /sessions/{session_id}`.
+The local server resolves every request to the learner seeded by the
+migration. Keep it bound to loopback while using this shared local identity.
+
+Set `TEST_DATABASE_URL` to a separate PostgreSQL database where your test
+role can create schemas, then run `python -m unittest discover -s tests -v`.
+The session integration tests create and drop their own schemas. They are
+skipped when `TEST_DATABASE_URL` is unset.
 
 ## Local Ollama
 
