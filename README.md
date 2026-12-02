@@ -20,19 +20,32 @@ python -m pip install -r requirements.txt
 
 ## Local sessions API
 
-Run [the sessions migration](migrations/001_sessions.sql) once in the Neon SQL
-Editor for your development database. Set `DATABASE_URL` in your shell to the
-Neon PostgreSQL connection string, then start the API on loopback:
+Apply [the session migration](migrations/001_sessions.sql) and [the provider
+identity migration](migrations/002_provider_user_identity.sql) in order on a
+fresh database. If you already applied the original session migration, apply
+only the provider identity migration.
+Set these environment variables before starting the API:
+
+| Variable | Value |
+| --- | --- |
+| `DATABASE_URL` | Development PostgreSQL connection string |
+| `CLERK_JWT_KEY` | Clerk instance's PEM public key from **API keys → Show JWT public key** |
+| `CLERK_ISSUER` | Exact Clerk Frontend API URL, matching the token's `iss` claim |
+| `CLERK_AUTHORIZED_PARTIES` | Comma-separated frontend origins, such as `http://localhost:3000` |
 
 ```powershell
 python -m uvicorn src.api:app --host 127.0.0.1
 ```
 
-Open [the interactive API docs](http://127.0.0.1:8000/docs) to create a
-session with `POST /sessions` (empty body), list recent sessions with
-`GET /sessions`, or reopen a transcript with `GET /sessions/{session_id}`.
-The local server resolves every request to the learner seeded by the
-migration. Keep it bound to loopback while using this shared local identity.
+Sign in to a Clerk frontend on an allowed origin and obtain a fresh session
+token through its Clerk SDK. In the [interactive API docs](http://127.0.0.1:8000/docs),
+choose **Authorize** and enter the token. Use `POST /sessions` (empty body),
+`GET /sessions`, or `GET /sessions/{session_id}`. Refresh the token if it expires.
+The API assigns each verified provider user ID a stable internal user UUID.
+Sessions created under the old seeded user stay assigned to that original UUID.
+Update the configured PEM key when Clerk rotates the signing key.
+
+See the [Clerk authentication research notes](docs/clerk-auth-research.md).
 
 Set `TEST_DATABASE_URL` to a separate PostgreSQL database where your test
 role can create schemas, then run `python -m unittest discover -s tests -v`.

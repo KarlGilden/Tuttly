@@ -6,4 +6,5 @@ __pycache__/
 reqs.md
 /docs/*
 !/docs/decisions.md
+!/docs/clerk-auth-research.md
 dbschema.md

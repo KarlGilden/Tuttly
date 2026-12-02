@@ -51,7 +51,7 @@ Return only the required structured output containing reply.
 Do not generate corrections, assessments or application metadata.
 """
 
-REVIEW_PROMPT = """You review German learner messages for clear language errors.
+REVIEW_PROMPT = """You review German user messages for clear language errors.
 
 Your sole task is to return corrections. Do not write a conversational reply.
 
@@ -167,11 +167,11 @@ CLASSIFICATION RULES
 Identify the error before assigning a category.
 Do not invent an error because a category is available.
 Choose the most specific category supported by the text and context.
-Classify the observable linguistic issue, not the learner's presumed
+Classify the observable linguistic issue, not the user's presumed
 underlying misunderstanding.
 
 Do not assume that every incorrect article ending is a case error.
-Uncertainty about why the learner made an error does not by itself require
+Uncertainty about why the user made an error does not by itself require
 the uncertain category. Use uncertain when the linguistic classification
 itself remains ambiguous.
 
