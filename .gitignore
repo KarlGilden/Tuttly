@@ -2,3 +2,7 @@
 .env
 __pycache__/
 *.pyc
+.agents
+reqs.md
+/docs
+dbschema.md

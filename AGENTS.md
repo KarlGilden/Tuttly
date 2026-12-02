@@ -6,3 +6,17 @@
 - Handle failures explicitly, protect user isolation and secrets, and never treat exposure as proof of understanding.
 - Run relevant available checks; report changes, results, and limitations honestly.
 - Never commit code without approval
+
+## Agent skills
+
+### Issue tracker
+
+For ticket operations in the Tuttly Linear project, read [Issue tracker](docs/agents/issue-tracker.md).
+
+### Triage labels
+
+Before triaging a ticket, read [Triage labels](docs/agents/triage-labels.md).
+
+### Domain docs
+
+Before exploring a domain change, read [Domain docs](docs/agents/domain.md) for the single-context layout.
