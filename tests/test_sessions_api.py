@@ -1,8 +1,11 @@
 import os
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from logging import getLogger
 from pathlib import Path
+from threading import Event
 from time import time
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
 import jwt
@@ -14,6 +17,11 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 from src.api import app
+from src.core.generation.kernel import Kernel, KernelResult
+from src.core.models.analytics.token_usage import GenerationMetadata
+from src.core.models.chat.session import Session
+from src.core.models.review.correction import Correction
+from src.core.services.tutor_service import ReviewerContent, TutorService
 
 ISSUER = "https://tuttly-test.clerk.accounts.dev"
 ORIGIN = "http://localhost:3000"
@@ -37,7 +45,7 @@ def signed_headers(subject="user_owner", *, signing_key=SIGNING_KEY, **claims):
 
 
 @unittest.skipUnless(os.getenv("TEST_DATABASE_URL"), "Set TEST_DATABASE_URL to run PostgreSQL tests")
-class SessionTests(unittest.TestCase):
+class PostgresApiTestCase(unittest.TestCase):
     def setUp(self):
         test_url = os.environ["TEST_DATABASE_URL"]
         connection = psycopg.connect(test_url, autocommit=True)
@@ -60,6 +68,8 @@ class SessionTests(unittest.TestCase):
         env_patch.start()
         self.addCleanup(env_patch.stop)
 
+
+class SessionTests(PostgresApiTestCase):
     def test_authenticated_user_can_reopen_a_session_from_a_new_client(self):
         with TestClient(app, headers=signed_headers()) as client:
             response = client.post("/sessions")
@@ -105,6 +115,114 @@ class SessionTests(unittest.TestCase):
             self.assertEqual([row["id"] for row in sessions], [str(first), str(second)])
             transcript = client.get(f"/sessions/{first}").json()["transcript"]
             self.assertEqual([row["text"] for row in transcript], ["Hallo!", "Guten Morgen!"])
+
+
+class ReviewTests(PostgresApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.payload = {"request_id": str(uuid4()), "text": "Ich gehen."}
+        self.correction = Correction(
+            original="gehen", corrected="gehe", explanation="Use first person singular.",
+            category="grammar:conjugation",
+        )
+        self.metadata = GenerationMetadata(
+            provider="test", model="reviewer", latency_ms=12, input_tokens=7, output_tokens=11,
+        )
+        self.invoke = Mock(return_value=KernelResult(
+            ReviewerContent(corrections=[self.correction]), self.metadata,
+        ))
+        reviewer = Mock(spec=Kernel, provider="test", model_name="reviewer", invoke=self.invoke)
+        tutor = TutorService(Mock(spec=Kernel), reviewer, Session(), getLogger(__name__))
+        factory = patch("src.core.dependencies.make_review_tutor", return_value=tutor)
+        self.factory = factory.start()
+        self.addCleanup(factory.stop)
+        self.client = TestClient(app, headers=signed_headers())
+        self.addCleanup(self.client.close)
+
+    def test_persists_corrections_and_replays_without_generation(self):
+        response = self.client.post("/review", json=self.payload)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"corrections": [self.correction.model_dump(mode="json")]})
+        messages, = self.invoke.call_args.args
+        self.assertEqual([message for message in messages if message[0] == "user"],
+                         [("user", self.payload["text"])])
+        with TestClient(app, headers=signed_headers(sid="sess_other")) as client:
+            response = client.post("/review", json=self.payload)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"corrections": [self.correction.model_dump(mode="json")]})
+        self.factory.assert_called_once()
+        self.assertEqual(self.database.execute(
+            "SELECT original, corrected, explanation, category FROM corrections"
+        ).fetchall(), [(
+            self.correction.original, self.correction.corrected,
+            self.correction.explanation, self.correction.category.value,
+        )])
+        self.assertEqual(self.database.execute(
+            "SELECT outcome, provider, model, latency_ms, input_tokens, output_tokens "
+            "FROM review_attempts"
+        ).fetchall(), [("succeeded", "test", "reviewer", 12, 7, 11)])
+
+    def test_empty_replay_conflict_and_ownership(self):
+        self.invoke.return_value = KernelResult(ReviewerContent(corrections=[]), self.metadata)
+        self.assertEqual(self.client.post("/review", json=self.payload).json(), {"corrections": []})
+        self.assertEqual(self.client.post("/review", json=self.payload).json(), {"corrections": []})
+        other_text = {**self.payload, "text": "Guten Morgen."}
+        self.assertEqual(self.client.post("/review", json=other_text).status_code, 409)
+        self.invoke.assert_called_once()
+        self.assertEqual(self.client.post(
+            "/review", json=other_text, headers=signed_headers("user_other"),
+        ).status_code, 200)
+        self.assertEqual(self.invoke.call_count, 2)
+
+    def test_failures_persist_attempts_and_allow_retry_with_same_text(self):
+        invalid_correction = self.correction.model_copy(update={"original": "absent"})
+        self.invoke.side_effect = [
+            TimeoutError(),
+            KernelResult(ReviewerContent(corrections=[invalid_correction]), self.metadata),
+            self.invoke.return_value,
+        ]
+        self.assertEqual(self.client.post("/review", json=self.payload).status_code, 502)
+        self.assertEqual(self.client.post("/review", json=self.payload).status_code, 502)
+        self.assertEqual(self.database.execute(
+            "SELECT count(*) FROM corrections"
+        ).fetchone(), (0,))
+        self.assertEqual(self.client.post("/review", json=self.payload).status_code, 200)
+        self.assertCountEqual(self.database.execute(
+            "SELECT outcome, input_tokens FROM review_attempts"
+        ).fetchall(), [("failed", None), ("failed", 7), ("succeeded", 7)])
+
+    def test_validates_body_and_requires_authentication(self):
+        self.assertEqual(self.client.post("/review", json={**self.payload, "text": " "}).status_code, 422)
+        self.assertEqual(self.client.post("/review", json={"text": "Hallo"}).status_code, 422)
+        with TestClient(app) as client:
+            self.assertEqual(client.post("/review", json=self.payload).status_code, 401)
+        self.factory.assert_not_called()
+
+    def test_overlapping_retries_generate_only_once(self):
+        started = Event()
+        release = Event()
+
+        def generate(messages):
+            started.set()
+            if not release.wait(5):
+                raise TimeoutError("Test did not release review generation")
+            return self.invoke.return_value
+
+        def submit():
+            with TestClient(app, headers=signed_headers()) as client:
+                return client.post("/review", json=self.payload)
+
+        self.invoke.side_effect = generate
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first = executor.submit(submit)
+            try:
+                self.assertTrue(started.wait(5))
+                second = executor.submit(submit)
+            finally:
+                release.set()
+            self.assertEqual(first.result().status_code, 200)
+            self.assertEqual(second.result().json(), first.result().json())
+        self.invoke.assert_called_once()
 
 
 class StorageConfigurationTests(unittest.TestCase):

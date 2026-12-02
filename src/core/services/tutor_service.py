@@ -4,7 +4,7 @@ from typing import Self
 from pydantic import BaseModel
 
 from ..generation.prompt import CHATBOT_PROMPT, REVIEW_PROMPT
-from ..generation.kernel import Kernel
+from ..generation.kernel import Kernel, KernelResult, ModelOutputError
 from ..generation.model import Model
 from ..models.analytics.token_usage import GenerationMetadata
 from ..models.chat.message import Message
@@ -66,13 +66,8 @@ class TutorService:
             ("user", text),
         ]
         
-        correction_messages = [
-            ("system", REVIEW_PROMPT),
-            ("user", text),
-        ]
-        
         chatbot_reponse = self.chatbot.invoke(chat_messages)
-        review_response = self.reviewer.invoke(correction_messages)
+        review_response = self.reviewer.invoke(self.review_messages(text))
         
         chatbot_content = self.validate_response(chatbot_reponse.content)
         review_content = self.validate_corrections(review_response.content, text)
@@ -87,6 +82,18 @@ class TutorService:
             metadata=TutorMetadata(chatbot=chatbot_reponse.metadata, review=review_response.metadata),
         )
     
+    def review(self, text: str) -> KernelResult[ReviewerContent]:
+        result = self.reviewer.invoke(self.review_messages(text))
+        try:
+            content = self.validate_corrections(result.content, text)
+        except ValueError as error:
+            raise ModelOutputError("Invalid corrections", result.metadata) from error
+        return KernelResult(content, result.metadata)
+
+    @staticmethod
+    def review_messages(text: str) -> list[tuple[str, str]]:
+        return [("system", REVIEW_PROMPT), ("user", text)]
+
     def validate_response(self, value: object) -> ChatbotContent:
         output = ChatbotContent.model_validate(value)
         if not output.reply.strip():

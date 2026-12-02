@@ -25,3 +25,4 @@
 
 - For each user instruction that changes the work, record its reusable decision here. Use the framework-specific section when the decision depends on framework behavior. Use this section when it applies across frameworks.
 - Use an isolated PostgreSQL database for PostgreSQL integration tests. Use an installed local PostgreSQL instance when available and give each test its own schema.
+- Store corrections in a dedicated relational table with columns for the original quote, replacement, explanation, and category. Use resource names for review tables.

@@ -16,6 +16,13 @@ class KernelResult(Generic[T]):
     content: T
     metadata: GenerationMetadata
 
+
+class ModelOutputError(ValueError):
+    def __init__(self, message: str, metadata: GenerationMetadata) -> None:
+        super().__init__(message)
+        self.metadata = metadata
+
+
 class Kernel(Generic[T]):
     def __init__(
         self,
@@ -35,7 +42,7 @@ class Kernel(Generic[T]):
         try:
             response = self.model.invoke(messages)
         except Exception:
-            self.logger.exception(
+            self.logger.error(
                 "Model call failed | provider=%s | model=%s | latency_ms=%.0f",
                 self.provider,
                 self.model_name,
@@ -57,16 +64,12 @@ class Kernel(Generic[T]):
         )
         
         if response["parsing_error"] is not None:
-            self.logger.error(
-                "Model output parsing failed: %s",
-                response["parsing_error"],
-            )
-            raise ValueError("Could not parse model output") from response[
+            raise ModelOutputError("Could not parse model output", metadata) from response[
                 "parsing_error"
             ]
 
         if response["parsed"] is None:
-            raise ValueError("Model returned no parsed output")
+            raise ModelOutputError("Model returned no parsed output", metadata)
 
         return KernelResult(
             content=response["parsed"],

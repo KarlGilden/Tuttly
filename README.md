@@ -20,10 +20,7 @@ python -m pip install -r requirements.txt
 
 ## Local sessions API
 
-Apply [the session migration](migrations/001_sessions.sql) and [the provider
-identity migration](migrations/002_provider_user_identity.sql) in order on a
-fresh database. If you already applied the original session migration, apply
-only the provider identity migration.
+Apply any unapplied SQL files in [migrations](migrations) in numeric order.
 Set these environment variables before starting the API:
 
 | Variable | Value |
@@ -47,6 +44,15 @@ Update the configured PEM key when Clerk rotates the signing key.
 
 See the [Clerk authentication research notes](docs/clerk-auth-research.md).
 
+## Standalone review API
+
+Send authenticated `POST /review` requests with a UUID `request_id` and a
+nonblank `text`. The response contains a `corrections` array. Use the same ID
+and exact text when retrying. Reusing an ID with different text returns HTTP 409.
+Set `REVIEW_PROVIDER` to `openai` (the default) or `ollama`. Configure
+`OPENAI_MODEL` and `OPENAI_API_KEY` for OpenAI, or `OLLAMA_MODEL` and optionally
+`OLLAMA_BASE_URL` for Ollama.
+
 ## Browser sign-in test
 
 Install the project's Python requirements. Use [`.env.example`](.env.example)
@@ -67,7 +73,7 @@ configured the API through `.env`, add `--env-file .env` to its Uvicorn command.
 
 Set `TEST_DATABASE_URL` to a separate PostgreSQL database where your test
 role can create schemas, then run `python -m unittest discover -s tests -v`.
-The session integration tests create and drop their own schemas. They are
+The API integration tests create and drop their own schemas. They are
 skipped when `TEST_DATABASE_URL` is unset.
 
 ## Local Ollama
