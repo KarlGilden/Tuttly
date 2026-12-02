@@ -1,0 +1,27 @@
+@import "tailwindcss";
+
+@theme {
+  --color-paper: #f3f6f7;
+  --color-ink: #172835;
+  --color-muted: #526371;
+  --color-line: #ced9de;
+  --color-brand: #214f65;
+  --color-tint: #e2edf2;
+  --font-sans: "Segoe UI", system-ui, sans-serif;
+}
+
+@layer base {
+  body {
+    @apply bg-paper text-ink antialiased;
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-brand;
+  }
+}
+
+@layer components {
+  .action {
+    @apply cursor-pointer rounded-md bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-ink disabled:cursor-not-allowed disabled:opacity-55;
+  }
+}

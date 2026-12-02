@@ -2,7 +2,7 @@
 
 ## Framework-specific decisions
 
-- Use Clerk's prebuilt sign-in UI in the local browser test client. Configure the browser with the publishable key and obtain the active session token from Clerk when testing the FastAPI endpoint. [Clerk JavaScript quickstart](https://clerk.com/docs/js-frontend/getting-started/quickstart)
+- Use Clerk's prebuilt sign-in UI in the React client. Configure the browser with the publishable key and obtain the active session token from Clerk for API calls. [Clerk React quickstart](https://clerk.com/docs/react/getting-started/quickstart)
 
 - Require Clerk bearer session tokens through a FastAPI security dependency on user-owned routes. Verify the signature and authorized origin with Clerk's Python SDK, then validate the issuer and session claims before resolving a user. [Clerk Python guide](https://clerk.com/articles/how-to-add-authentication-to-a-python-backend)
 
@@ -26,3 +26,4 @@
 - For each user instruction that changes the work, record its reusable decision here. Use the framework-specific section when the decision depends on framework behavior. Use this section when it applies across frameworks.
 - Use an isolated PostgreSQL database for PostgreSQL integration tests. Use an installed local PostgreSQL instance when available and give each test its own schema.
 - Store corrections in a dedicated relational table with columns for the original quote, replacement, explanation, and category. Use resource names for review tables.
+- Keep the Python application, migrations, and tests under `server/` and the Vite React client under `client/`. Use React Router for navigation, TanStack Query for API requests, and Tailwind CSS for styling.

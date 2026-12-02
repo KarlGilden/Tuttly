@@ -10,7 +10,7 @@ from chat_logger import close_log_terminal, setup_chat_logging
 from src.core.services.tutor_service import TutorService
 
 
-load_dotenv(Path(__file__).resolve().parent / ".env")
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 def main() -> int:
     # Configure logging...

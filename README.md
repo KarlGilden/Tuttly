@@ -1,9 +1,8 @@
-# Tuttly console tutor
+# Tuttly
 
-Minimal Python/LangChain experiment: one German input, one natural German reply,
-and a separate list of corrections with English explanations. The console
-prototype prints corrections for inspection. The local FastAPI service stores
-German sessions in PostgreSQL.
+Practise German in a browser and see corrections alongside your messages.
+The [React client](client) uses the [FastAPI server](server), which stores
+sessions and corrections in PostgreSQL.
 
 ## Setup
 
@@ -15,23 +14,25 @@ python -m venv .venv
 .venv\Scripts\Activate.ps1
 # macOS/Linux instead:
 source .venv/bin/activate
-python -m pip install -r requirements.txt
+python -m pip install -r server/requirements.txt
 ```
 
 ## Local sessions API
 
-Apply any unapplied SQL files in [migrations](migrations) in numeric order.
-Set these environment variables before starting the API:
+Apply any unapplied SQL files in [server/migrations](server/migrations) in
+numeric order. Copy the root [`.env.example`](.env.example) to `.env` and
+configure the API:
 
 | Variable | Value |
 | --- | --- |
 | `DATABASE_URL` | Development PostgreSQL connection string |
 | `CLERK_JWT_KEY` | Clerk instance's PEM public key from **API keys → Show JWT public key** |
 | `CLERK_ISSUER` | Exact Clerk Frontend API URL, matching the token's `iss` claim |
-| `CLERK_AUTHORIZED_PARTIES` | Comma-separated frontend origins, such as `http://localhost:3000` |
+| `CLERK_AUTHORIZED_PARTIES` | Comma-separated frontend origins. Include `http://localhost:5173` for the local client. |
 
 ```powershell
-python -m uvicorn src.api:app --host 127.0.0.1
+cd server
+python -m uvicorn src.api:app --host 127.0.0.1 --env-file ../.env
 ```
 
 Sign in to a Clerk frontend on an allowed origin and obtain a fresh session
@@ -64,28 +65,32 @@ transcript unchanged. Reopen the session with `GET /sessions/{session_id}` to
 retrieve the same feedback. Chat uses the same provider settings as standalone
 review.
 
-## Browser sign-in test
+## Browser client
 
-Install the project's Python requirements. Use [`.env.example`](.env.example)
-as a reference for your root `.env` and set `CLERK_PUBLISHABLE_KEY` to your
-Clerk development instance's publishable key. Start the client from the
-project root:
+Use Node.js 24+. Copy [`client/.env.example`](client/.env.example) to
+`client/.env.local` and set `VITE_CLERK_PUBLISHABLE_KEY` to the publishable
+key for the same Clerk instance used by the server.
 
-```powershell
-python -m uvicorn client.app:app --host 127.0.0.1 --port 5173 --env-file .env
+```sh
+cd client
+npm ci
+npm run dev
 ```
 
-Open [http://localhost:5173](http://localhost:5173) to sign in or sign out.
-Sign-in works with just the browser client and Clerk. To verify that FastAPI
-accepts the token, configure and start the API as described above, include
-`http://localhost:5173` in `CLERK_AUTHORIZED_PARTIES`, and select **Check session
-API**. Use the same Clerk instance in the browser and on the server. If you
-configured the API through `.env`, add `--env-file .env` to its Uvicorn command.
+Open [http://localhost:5173](http://localhost:5173), sign in, and select
+**New session**. Vite forwards `/api` requests to the local server on port 8000.
+Set `TUTTLY_API_ORIGIN` in `client/.env.local` if the server runs elsewhere.
+Run `npm run build` from `client` to type-check and build the frontend.
+
+## Server tests and console
 
 Set `TEST_DATABASE_URL` to a separate PostgreSQL database where your test
-role can create schemas, then run `python -m unittest discover -s tests -v`.
+role can create schemas, then run `python -m unittest discover -s tests -v`
+from `server`.
 The API integration tests create and drop their own schemas. They are
 skipped when `TEST_DATABASE_URL` is unset.
+
+Run the console commands below from `server`.
 
 ## Local Ollama
 
@@ -134,7 +139,7 @@ python main.py --provider ollama --model qwen3:4b --text "Gestern ich habe einen
 Without --text, enter one message interactively; the program then exits.
 Use --timeout to change the request timeout (default 120 seconds).
 OLLAMA_MODEL or OPENAI_MODEL can supply a default name; --model overrides it.
-No .env loader is included: environment variables come from the shell.
+The console reads configuration from the root `.env` and the shell.
 --debug prints error details, which may contain submitted text; don't share
 them without checking. Invalid/refused/truncated output results in a nonzero exit.
 
