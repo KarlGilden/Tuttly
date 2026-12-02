@@ -60,17 +60,10 @@ class TutorService:
             for message in self.session.messages
         ]   
         
-        chat_messages = [
-            ("system", CHATBOT_PROMPT),
-            *history,
-            ("user", text),
-        ]
-        
-        chatbot_reponse = self.chatbot.invoke(chat_messages)
-        review_response = self.reviewer.invoke(self.review_messages(text))
-        
-        chatbot_content = self.validate_response(chatbot_reponse.content)
-        review_content = self.validate_corrections(review_response.content, text)
+        chatbot_response = self.reply(history, text)
+        review_response = self.review(text)
+        chatbot_content = chatbot_response.content
+        review_content = review_response.content
                 
         self.session.add_message(Message(role="user", text=text))
         self.session.add_message(Message(role="assistant", text=chatbot_content.reply))
@@ -79,15 +72,23 @@ class TutorService:
         return TutorOutput(
             reply=chatbot_content.reply,
             corrections=review_content.corrections,
-            metadata=TutorMetadata(chatbot=chatbot_reponse.metadata, review=review_response.metadata),
+            metadata=TutorMetadata(chatbot=chatbot_response.metadata, review=review_response.metadata),
         )
     
+    def reply(self, history: list[tuple[str, str]], text: str) -> KernelResult[ChatbotContent]:
+        result = self.chatbot.invoke([("system", CHATBOT_PROMPT), *history, ("user", text)])
+        try:
+            content = self.validate_response(result.content)
+        except ValueError as error:
+            raise ModelOutputError(str(error), result.metadata) from error
+        return KernelResult(content, result.metadata)
+
     def review(self, text: str) -> KernelResult[ReviewerContent]:
         result = self.reviewer.invoke(self.review_messages(text))
         try:
             content = self.validate_corrections(result.content, text)
         except ValueError as error:
-            raise ModelOutputError("Invalid corrections", result.metadata) from error
+            raise ModelOutputError(str(error), result.metadata) from error
         return KernelResult(content, result.metadata)
 
     @staticmethod
@@ -98,6 +99,8 @@ class TutorService:
         output = ChatbotContent.model_validate(value)
         if not output.reply.strip():
             raise ValueError("Model returned an empty reply.")
+        if "\x00" in output.reply:
+            raise ValueError("Model returned invalid reply text.")
         return output
     
     def validate_corrections(self, value: object, user_text: str) -> ReviewerContent:
@@ -107,6 +110,8 @@ class TutorService:
                 raise ValueError("Correction does not quote the submitted message.")
             if not correction.corrected.strip() or not correction.explanation.strip():
                 raise ValueError("Model returned an incomplete correction.")
+            if "\x00" in correction.corrected or "\x00" in correction.explanation:
+                raise ValueError("Model returned invalid correction text.")
             if correction.original == correction.corrected:
                 raise ValueError("Correction does not change the original passage.")
         return output

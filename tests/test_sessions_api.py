@@ -21,7 +21,7 @@ from src.core.generation.kernel import Kernel, KernelResult
 from src.core.models.analytics.token_usage import GenerationMetadata
 from src.core.models.chat.session import Session
 from src.core.models.review.correction import Correction
-from src.core.services.tutor_service import ReviewerContent, TutorService
+from src.core.services.tutor_service import ChatbotContent, ReviewerContent, TutorService
 
 ISSUER = "https://tuttly-test.clerk.accounts.dev"
 ORIGIN = "http://localhost:3000"
@@ -46,6 +46,8 @@ def signed_headers(subject="user_owner", *, signing_key=SIGNING_KEY, **claims):
 
 @unittest.skipUnless(os.getenv("TEST_DATABASE_URL"), "Set TEST_DATABASE_URL to run PostgreSQL tests")
 class PostgresApiTestCase(unittest.TestCase):
+    migrations_through = "999"
+
     def setUp(self):
         test_url = os.environ["TEST_DATABASE_URL"]
         connection = psycopg.connect(test_url, autocommit=True)
@@ -58,7 +60,8 @@ class PostgresApiTestCase(unittest.TestCase):
         connection.execute(sql.SQL("SET search_path TO {}").format(identifier))
         migrations = Path(__file__).resolve().parents[1] / "migrations"
         for migration in sorted(migrations.glob("*.sql")):
-            connection.execute(migration.read_bytes())
+            if migration.name.split("_", 1)[0] <= self.migrations_through:
+                connection.execute(migration.read_bytes())
         self.database = connection
 
         env_patch = patch.dict(os.environ, {
@@ -223,6 +226,166 @@ class ReviewTests(PostgresApiTestCase):
             self.assertEqual(first.result().status_code, 200)
             self.assertEqual(second.result().json(), first.result().json())
         self.invoke.assert_called_once()
+
+
+class ChatTests(PostgresApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.client = TestClient(app, headers=signed_headers())
+        self.addCleanup(self.client.close)
+        session = self.client.post("/sessions").json()
+        self.session_id = session["id"]
+        self.session_path = f"/sessions/{self.session_id}"
+        self.initial_activity = session["last_activity_at"]
+        self.correction = Correction(
+            original="gehen", corrected="gehe", explanation="Use first person singular.",
+            category="grammar:conjugation",
+        )
+        self.reply = Mock(spec=Kernel, provider="test", model_name="reply-model")
+        self.review = Mock(spec=Kernel, provider="test", model_name="review-model")
+        self.reply.invoke.return_value = KernelResult(
+            ChatbotContent(reply="Wohin gehst du?"),
+            GenerationMetadata(provider="test", model="reply-model", latency_ms=3, input_tokens=12),
+        )
+        self.review.invoke.return_value = KernelResult(
+            ReviewerContent(corrections=[self.correction]),
+            GenerationMetadata(provider="test", model="review-model", latency_ms=5, input_tokens=8),
+        )
+        tutor = TutorService(self.reply, self.review, Session(), getLogger(__name__))
+        factory = patch("src.core.dependencies.make_review_tutor", return_value=tutor)
+        self.factory = factory.start()
+        self.addCleanup(factory.stop)
+
+    def submit(self, text="Ich gehen.", **kwargs):
+        return self.client.post("/chat", json={"session_id": self.session_id, "text": text}, **kwargs)
+
+    def test_runs_both_generations_concurrently_and_reopens_ordered_feedback(self):
+        reply_started, review_started = Event(), Event()
+
+        def generate_reply(messages):
+            reply_started.set()
+            self.assertTrue(review_started.wait(3))
+            return self.reply.invoke.return_value
+
+        def generate_review(messages):
+            review_started.set()
+            self.assertTrue(reply_started.wait(3))
+            return self.review.invoke.return_value
+
+        self.reply.invoke.side_effect = generate_reply
+        self.review.invoke.side_effect = generate_review
+        response = self.submit()
+        self.assertEqual(response.status_code, 200)
+        turn = response.json()
+        self.assertEqual(turn["user_message"]["review"], {
+            "status": "succeeded", "corrections": [self.correction.model_dump(mode="json")],
+        })
+        self.assertNotIn("review", turn["assistant_message"])
+        self.review.invoke.return_value = KernelResult(
+            ReviewerContent(corrections=[]), self.review.invoke.return_value.metadata,
+        )
+        second = self.submit("Nach Hause.")
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(self.reply.invoke.call_args.args[0][1:], [
+            ("user", "Ich gehen."), ("assistant", "Wohin gehst du?"), ("user", "Nach Hause."),
+        ])
+        self.assertEqual(self.review.invoke.call_args.args[0][1:], [("user", "Nach Hause.")])
+        reopened = self.client.get(self.session_path).json()
+        self.assertEqual(reopened["transcript"], [*turn.values(), *second.json().values()])
+        self.assertGreater(reopened["last_activity_at"], self.initial_activity)
+        self.assertCountEqual(self.database.execute(
+            "SELECT task, model, input_tokens FROM chat_generation_attempts"
+        ).fetchall(), [("reply", "reply-model", 12), ("review", "review-model", 8)] * 2)
+
+    def test_ownership_check_precedes_generation(self):
+        response = self.submit(headers=signed_headers("user_another"))
+        self.assertEqual(response.status_code, 404)
+        self.factory.assert_not_called()
+        self.assertEqual(self.client.get(self.session_path).json()["transcript"], [])
+
+    def test_failed_review_saves_the_reply_and_explicit_error(self):
+        self.review.invoke.side_effect = TimeoutError()
+        response = self.submit()
+        self.assertEqual(response.status_code, 200)
+        transcript = self.client.get(self.session_path).json()["transcript"]
+        self.assertEqual(transcript[0]["review"], {
+            "status": "failed", "error": "review_generation_failed", "corrections": [],
+        })
+        self.assertEqual(transcript[1]["text"], "Wohin gehst du?")
+        self.assertCountEqual(self.database.execute(
+            "SELECT task, outcome FROM chat_generation_attempts"
+        ).fetchall(), [("reply", "succeeded"), ("review", "failed")])
+
+    def test_failed_reply_records_both_attempts_and_keeps_transcript_unchanged(self):
+        self.reply.invoke.side_effect = TimeoutError()
+        self.assertEqual(self.submit().status_code, 502)
+        self.review.invoke.assert_called_once()
+        session = self.client.get(self.session_path).json()
+        self.assertEqual(session["transcript"], [])
+        self.assertEqual(session["last_activity_at"], self.initial_activity)
+        self.assertEqual(self.database.execute("SELECT count(*) FROM corrections").fetchone(), (0,))
+        self.assertCountEqual(self.database.execute(
+            "SELECT task, outcome, user_message_id FROM chat_generation_attempts"
+        ).fetchall(), [("reply", "failed", None), ("review", "succeeded", None)])
+
+    def test_storage_failure_rolls_back_the_whole_turn(self):
+        self.database.execute(
+            "ALTER TABLE chat_generation_attempts ADD CHECK (model <> 'review-model')"
+        )
+        with TestClient(app, headers=signed_headers(), raise_server_exceptions=False) as client:
+            response = client.post("/chat", json={"session_id": self.session_id, "text": "Ich gehen."})
+        self.assertEqual(response.status_code, 500)
+        session = self.client.get(self.session_path).json()
+        self.assertEqual(session["transcript"], [])
+        self.assertEqual(session["last_activity_at"], self.initial_activity)
+        self.assertEqual(self.database.execute("SELECT count(*) FROM corrections").fetchone(), (0,))
+        self.assertEqual(self.database.execute("SELECT count(*) FROM chat_generation_attempts").fetchone(), (0,))
+
+    def test_correction_survives_deletion_of_the_source_message(self):
+        response = self.submit()
+        self.assertEqual(response.status_code, 200)
+        source_id = response.json()["user_message"]["id"]
+        self.database.execute("DELETE FROM session_messages WHERE id = %s", (source_id,))
+        self.assertEqual(self.database.execute(
+            "SELECT source_message_id, original FROM corrections"
+        ).fetchall(), [(None, self.correction.original)])
+
+
+class ChatMigrationTests(PostgresApiTestCase):
+    migrations_through = "003"
+
+    def test_existing_messages_and_standalone_corrections_survive_upgrade(self):
+        user_id, request_id = uuid4(), uuid4()
+        self.database.execute(
+            "INSERT INTO users (id, provider_user_id) VALUES (%s, 'user_owner')", (user_id,),
+        )
+        session_id = self.database.execute(
+            "INSERT INTO sessions (user_id) VALUES (%s) RETURNING id", (user_id,),
+        ).fetchone()[0]
+        self.database.execute(
+            "INSERT INTO session_messages (session_id, position, role, text) "
+            "VALUES (%s, 0, 'assistant', 'Hallo!')", (session_id,),
+        )
+        self.database.execute(
+            "INSERT INTO reviews (user_id, request_id, submitted_text, completed) "
+            "VALUES (%s, %s, 'Ich gehen.', true)", (user_id, request_id),
+        )
+        self.database.execute(
+            "INSERT INTO corrections "
+            "(user_id, request_id, position, original, corrected, explanation, category) "
+            "VALUES (%s, %s, 0, 'gehen', 'gehe', 'Use first person singular.', 'grammar:conjugation')",
+            (user_id, request_id),
+        )
+
+        migration = Path(__file__).resolve().parents[1] / "migrations" / "004_chat_turns.sql"
+        self.database.execute(migration.read_bytes())
+        with TestClient(app, headers=signed_headers()) as client:
+            transcript = client.get(f"/sessions/{session_id}").json()["transcript"]
+            self.assertEqual(transcript[0]["text"], "Hallo!")
+            self.assertNotIn("review", transcript[0])
+            review = client.post("/review", json={"request_id": str(request_id), "text": "Ich gehen."})
+            self.assertEqual(review.status_code, 200)
+            self.assertEqual(review.json()["corrections"][0]["corrected"], "gehe")
 
 
 class StorageConfigurationTests(unittest.TestCase):

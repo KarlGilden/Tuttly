@@ -53,6 +53,17 @@ Set `REVIEW_PROVIDER` to `openai` (the default) or `ollama`. Configure
 `OPENAI_MODEL` and `OPENAI_API_KEY` for OpenAI, or `OLLAMA_MODEL` and optionally
 `OLLAMA_BASE_URL` for Ollama.
 
+## Session chat API
+
+Send authenticated `POST /chat` requests with a `session_id` and nonblank
+`text`. The response contains the saved `user_message` and `assistant_message`.
+The user message includes a `review` with its status and corrections. If review
+generation fails, it includes the error code `review_generation_failed` and the
+reply is still saved. Reply generation failure returns HTTP 502 and leaves the
+transcript unchanged. Reopen the session with `GET /sessions/{session_id}` to
+retrieve the same feedback. Chat uses the same provider settings as standalone
+review.
+
 ## Browser sign-in test
 
 Install the project's Python requirements. Use [`.env.example`](.env.example)

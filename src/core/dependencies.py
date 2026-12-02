@@ -13,6 +13,7 @@ from .repositories.infrastructure.postgres_session_repository import PostgresSes
 from .repositories.infrastructure.postgres_review_repository import PostgresReviewRepository
 from .repositories.infrastructure.postgres_user_repository import PostgresUserRepository
 from .repositories.session_repository import SessionRepository
+from .services.chat_service import ChatService
 from .services.review_service import ReviewService, ReviewUnavailable
 from .services.tutor_service import TutorService
 
@@ -24,7 +25,7 @@ def get_database() -> Iterator[psycopg.Connection[DictRow]]:
 
     try:
         connection = psycopg.Connection[DictRow].connect(
-            database_url, row_factory=dict_row, connect_timeout=5
+            database_url, row_factory=dict_row, connect_timeout=5, autocommit=True
         )
     except (psycopg.OperationalError, psycopg.ProgrammingError) as error:
         raise HTTPException(status_code=503, detail="Session storage is unavailable") from error
@@ -71,3 +72,10 @@ def get_review_service(database: Database) -> ReviewService:
 UserId = Annotated[UUID, Depends(get_user_id)]
 SessionRepositoryDep = Annotated[SessionRepository, Depends(get_session_repository)]
 ReviewServiceDep = Annotated[ReviewService, Depends(get_review_service)]
+
+
+def get_chat_service(repository: SessionRepositoryDep) -> ChatService:
+    return ChatService(repository, make_review_tutor)
+
+
+ChatServiceDep = Annotated[ChatService, Depends(get_chat_service)]

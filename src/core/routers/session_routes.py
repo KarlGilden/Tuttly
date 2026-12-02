@@ -18,7 +18,7 @@ def list_sessions(user_id: UserId, repository: SessionRepositoryDep) -> list[Ses
     return repository.list_for_user(user_id)
 
 
-@router.get("/{session_id}")
+@router.get("/{session_id}", response_model_exclude_none=True)
 def reopen_session(
     session_id: UUID, user_id: UserId, repository: SessionRepositoryDep
 ) -> SessionDetail:
