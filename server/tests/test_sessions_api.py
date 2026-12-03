@@ -72,6 +72,45 @@ class PostgresApiTestCase(unittest.TestCase):
         self.addCleanup(env_patch.stop)
 
 
+class ChatTurnSchemaTests(PostgresApiTestCase):
+    def test_turn_preserves_original_input_and_validates_reply_fields(self):
+        user_id = self.database.execute(
+            "INSERT INTO users (id, provider_user_id) VALUES (%s, 'turn-owner') RETURNING id",
+            (uuid4(),),
+        ).fetchone()[0]
+        session_id = self.database.execute(
+            "INSERT INTO sessions (user_id) VALUES (%s) RETURNING id", (user_id,)
+        ).fetchone()[0]
+        insert_turn = "INSERT INTO chat_turns (session_id, user_message) VALUES (%s, %s)"
+        with self.assertRaises(psycopg.errors.CheckViolation):
+            self.database.execute(insert_turn, (session_id, " \t\n"))
+        turn_id = self.database.execute(
+            insert_turn + " RETURNING id", (session_id, " Hallo! ")
+        ).fetchone()[0]
+
+        for update in (
+            "user_message = 'Edited'",
+            "response = 'Hallo!'",
+            "response_created_at = now()",
+            "response = chr(9), response_created_at = now()",
+        ):
+            with self.subTest(update=update), self.assertRaises(psycopg.errors.CheckViolation):
+                self.database.execute(f"UPDATE chat_turns SET {update} WHERE id = %s", (turn_id,))
+
+        saved = self.database.execute(
+            """
+            UPDATE chat_turns SET response = 'Guten Tag!', response_created_at = now()
+            WHERE id = %s RETURNING user_message, response
+            """,
+            (turn_id,),
+        ).fetchone()
+        self.assertEqual(saved, (" Hallo! ", "Guten Tag!"))
+        self.database.execute("DELETE FROM sessions WHERE id = %s", (session_id,))
+        self.assertIsNone(self.database.execute(
+            "SELECT id FROM chat_turns WHERE id = %s", (turn_id,)
+        ).fetchone())
+
+
 class SessionTests(PostgresApiTestCase):
     def test_authenticated_user_can_reopen_a_session_from_a_new_client(self):
         with TestClient(app, headers=signed_headers()) as client:
