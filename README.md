@@ -20,7 +20,9 @@ python -m pip install -r server/requirements.txt
 ## Local sessions API
 
 Apply any unapplied SQL files in [server/migrations](server/migrations) in
-numeric order. Copy the root [`.env.example`](.env.example) to `.env` and
+numeric order. Migration 007 removes legacy chat transcripts. It preserves
+Sessions and Corrections that meet the current constraints. Copy the root
+[`.env.example`](.env.example) to `.env` and
 configure the API:
 
 | Variable | Value |

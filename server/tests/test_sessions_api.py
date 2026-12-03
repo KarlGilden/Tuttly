@@ -172,7 +172,7 @@ class SessionTests(PostgresApiTestCase):
         with TestClient(app, headers=signed_headers(sid="sess_new")) as client:
             response = client.get(f"/sessions/{session['id']}")
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json(), {**session, "transcript": []})
+            self.assertEqual(response.json(), {**session, "transcript": [], "turns": []})
 
     def test_another_user_cannot_list_or_reopen_a_session(self):
         with TestClient(app) as client:
@@ -196,10 +196,10 @@ class SessionTests(PostgresApiTestCase):
             )
             self.database.execute(
                 """
-                INSERT INTO session_messages (session_id, position, role, text)
-                VALUES (%s, 1, 'assistant', 'Guten Morgen!'), (%s, 0, 'user', 'Hallo!')
+                INSERT INTO chat_turns (session_id, user_message, response, response_created_at)
+                VALUES (%s, 'Hallo!', 'Guten Morgen!', now())
                 """,
-                (first, first),
+                (first,),
             )
 
             sessions = client.get("/sessions").json()
@@ -347,10 +347,16 @@ class ChatTests(PostgresApiTestCase):
     def submit(self, text="Ich gehen.", **kwargs):
         return self.client.post("/chat", json={"session_id": self.session_id, "text": text}, **kwargs)
 
+    def retry(self, turn_id, component, **kwargs):
+        return self.client.post(f"/chat/{turn_id}/retry/{component}", **kwargs)
+
     def test_runs_both_generations_concurrently_and_reopens_ordered_feedback(self):
         reply_started, review_started = Event(), Event()
 
         def generate_reply(messages):
+            self.assertEqual(self.database.execute(
+                "SELECT user_message, response FROM chat_turns ORDER BY created_at DESC LIMIT 1"
+            ).fetchone(), ("Ich gehen." if not reply_started.is_set() else "Nach Hause.", None))
             reply_started.set()
             self.assertTrue(review_started.wait(3))
             return self.reply.invoke.return_value
@@ -365,10 +371,12 @@ class ChatTests(PostgresApiTestCase):
         response = self.submit()
         self.assertEqual(response.status_code, 200)
         turn = response.json()
-        self.assertEqual(turn["user_message"]["review"], {
-            "status": "succeeded", "corrections": [self.correction.model_dump(mode="json")],
-        })
-        self.assertNotIn("review", turn["assistant_message"])
+        self.assertEqual(turn["review"], {"status": "succeeded"})
+        correction = turn["corrections"][0]
+        correction_id = UUID(correction.pop("id"))
+        self.assertEqual(correction, self.correction.model_dump(mode="json"))
+        correction["id"] = str(correction_id)
+        self.assertEqual(turn["reply"]["message"]["id"], turn["user_message"]["id"])
         self.review.invoke.return_value = KernelResult(
             ReviewerContent(corrections=[]), self.review.invoke.return_value.metadata,
         )
@@ -379,7 +387,12 @@ class ChatTests(PostgresApiTestCase):
         ])
         self.assertEqual(self.review.invoke.call_args.args[0][1:], [("user", "Nach Hause.")])
         reopened = self.client.get(self.session_path).json()
-        self.assertEqual(reopened["transcript"], [*turn.values(), *second.json().values()])
+        self.assertEqual(second.json()["corrections"], [])
+        self.assertEqual(reopened["turns"], [turn, second.json()])
+        self.assertEqual(reopened["transcript"], [
+            turn["user_message"], turn["reply"]["message"],
+            second.json()["user_message"], second.json()["reply"]["message"],
+        ])
         self.assertGreater(reopened["last_activity_at"], self.initial_activity)
         self.assertCountEqual(self.database.execute(
             "SELECT task, model, input_tokens FROM chat_generation_attempts"
@@ -391,41 +404,58 @@ class ChatTests(PostgresApiTestCase):
         self.factory.assert_not_called()
         self.assertEqual(self.client.get(self.session_path).json()["transcript"], [])
 
+    def test_initial_save_failure_never_starts_either_model(self):
+        self.database.execute("ALTER TABLE chat_turns ADD CHECK (user_message <> 'Ich gehen.')")
+        response = self.submit()
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"detail": {"code": "chat_save_unconfirmed"}})
+        self.factory.assert_not_called()
+        self.assertEqual(self.client.get(self.session_path).json()["transcript"], [])
+
     def test_failed_review_saves_the_reply_and_explicit_error(self):
         self.review.invoke.side_effect = TimeoutError()
         response = self.submit()
         self.assertEqual(response.status_code, 200)
-        transcript = self.client.get(self.session_path).json()["transcript"]
-        self.assertEqual(transcript[0]["review"], {
-            "status": "failed", "error": "review_generation_failed", "corrections": [],
+        session = self.client.get(self.session_path).json()
+        self.assertEqual(session["turns"][0]["review"], {
+            "status": "failed", "error": "review_generation_failed",
         })
-        self.assertEqual(transcript[1]["text"], "Wohin gehst du?")
+        self.assertNotIn("corrections", session["turns"][0])
+        self.assertEqual(session["transcript"][1]["text"], "Wohin gehst du?")
         self.assertCountEqual(self.database.execute(
             "SELECT task, outcome FROM chat_generation_attempts"
         ).fetchall(), [("reply", "succeeded"), ("review", "failed")])
 
-    def test_failed_reply_records_both_attempts_and_keeps_transcript_unchanged(self):
+    def test_failed_reply_preserves_input_and_successful_review(self):
         self.reply.invoke.side_effect = TimeoutError()
-        self.assertEqual(self.submit().status_code, 502)
+        response = self.submit()
+        self.assertEqual(response.status_code, 200)
+        turn = response.json()
+        self.assertEqual(turn["reply"], {"status": "failed", "error": "reply_generation_failed"})
         self.review.invoke.assert_called_once()
         session = self.client.get(self.session_path).json()
-        self.assertEqual(session["transcript"], [])
-        self.assertEqual(session["last_activity_at"], self.initial_activity)
-        self.assertEqual(self.database.execute("SELECT count(*) FROM corrections").fetchone(), (0,))
+        self.assertEqual(session["transcript"], [turn["user_message"]])
+        self.assertEqual(session["turns"], [turn])
+        self.assertGreater(session["last_activity_at"], self.initial_activity)
+        self.assertEqual(self.database.execute("SELECT count(*) FROM corrections").fetchone(), (1,))
+        turn_id = UUID(turn["user_message"]["id"])
         self.assertCountEqual(self.database.execute(
-            "SELECT task, outcome, user_message_id FROM chat_generation_attempts"
-        ).fetchall(), [("reply", "failed", None), ("review", "succeeded", None)])
+            "SELECT task, outcome, turn_id FROM chat_generation_attempts"
+        ).fetchall(), [("reply", "failed", turn_id), ("review", "succeeded", turn_id)])
 
-    def test_storage_failure_rolls_back_the_whole_turn(self):
+    def test_final_storage_failure_keeps_input_and_leaves_outcomes_unconfirmed(self):
         self.database.execute(
             "ALTER TABLE chat_generation_attempts ADD CHECK (model <> 'review-model')"
         )
         with TestClient(app, headers=signed_headers(), raise_server_exceptions=False) as client:
             response = client.post("/chat", json={"session_id": self.session_id, "text": "Ich gehen."})
-        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.status_code, 503)
         session = self.client.get(self.session_path).json()
-        self.assertEqual(session["transcript"], [])
-        self.assertEqual(session["last_activity_at"], self.initial_activity)
+        message = response.json()["detail"]["user_message"]
+        self.assertEqual(response.json()["detail"]["code"], "chat_save_unconfirmed")
+        self.assertEqual(session["transcript"], [message])
+        self.assertEqual(session["turns"], [{"user_message": message}])
+        self.assertEqual(self.retry(message["id"], "reply").status_code, 409)
         self.assertEqual(self.database.execute("SELECT count(*) FROM corrections").fetchone(), (0,))
         self.assertEqual(self.database.execute("SELECT count(*) FROM chat_generation_attempts").fetchone(), (0,))
 
@@ -433,16 +463,96 @@ class ChatTests(PostgresApiTestCase):
         response = self.submit()
         self.assertEqual(response.status_code, 200)
         source_id = response.json()["user_message"]["id"]
-        self.database.execute("DELETE FROM session_messages WHERE id = %s", (source_id,))
+        self.database.execute("DELETE FROM chat_turns WHERE id = %s", (source_id,))
         self.assertEqual(self.database.execute(
-            "SELECT source_message_id, original FROM corrections"
-        ).fetchall(), [(None, self.correction.original)])
+            "SELECT original FROM corrections"
+        ).fetchall(), [(self.correction.original,)])
+
+    def test_both_failures_retry_independently_on_original_context(self):
+        self.reply.invoke.side_effect = TimeoutError()
+        self.review.invoke.side_effect = TimeoutError()
+        submitted = self.submit()
+        self.assertEqual(submitted.status_code, 200)
+        failed = submitted.json()
+        self.assertEqual(failed["reply"]["status"], "failed")
+        self.assertEqual(failed["review"]["status"], "failed")
+        self.assertNotIn("corrections", failed)
+        turn_id = failed["user_message"]["id"]
+        self.assertEqual(self.client.get(self.session_path).json()["turns"], [failed])
+        self.assertEqual(self.retry(turn_id, "reply", headers=signed_headers("user_other")).status_code, 404)
+        self.assertEqual(self.retry(turn_id, "reply").json()["reply"]["status"], "failed")
+
+        self.reply.invoke.side_effect = None
+        self.review.invoke.side_effect = None
+        self.review.invoke.return_value = KernelResult(
+            ReviewerContent(corrections=[]), self.review.invoke.return_value.metadata,
+        )
+        self.assertEqual(self.submit("Later").status_code, 200)
+        self.review.invoke.reset_mock()
+        reply_retry = self.retry(turn_id, "reply")
+        self.assertEqual(reply_retry.status_code, 200)
+        self.assertEqual(self.reply.invoke.call_args.args[0][1:], [("user", "Ich gehen.")])
+        self.review.invoke.assert_not_called()
+        self.assertEqual(reply_retry.json()["review"]["status"], "failed")
+
+        self.reply.invoke.reset_mock()
+        review_retry = self.retry(turn_id, "review")
+        self.assertEqual(review_retry.status_code, 200)
+        self.assertEqual(review_retry.json()["user_message"], failed["user_message"])
+        self.assertEqual(review_retry.json()["reply"], reply_retry.json()["reply"])
+        self.assertEqual(review_retry.json()["corrections"], [])
+        self.reply.invoke.assert_not_called()
+        self.assertEqual(self.review.invoke.call_args.args[0][1:], [("user", "Ich gehen.")])
+        self.assertEqual(self.retry(turn_id, "review").status_code, 409)
+
+    def test_overlapping_review_retry_does_not_duplicate_corrections(self):
+        self.review.invoke.side_effect = TimeoutError()
+        turn_id = self.submit().json()["user_message"]["id"]
+        started, release = Event(), Event()
+
+        def generate_review(messages):
+            started.set()
+            self.assertTrue(release.wait(5))
+            return self.review.invoke.return_value
+
+        self.review.invoke.side_effect = generate_review
+        self.review.invoke.reset_mock()
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            pending = executor.submit(self.retry, turn_id, "review")
+            try:
+                self.assertTrue(started.wait(5))
+                self.assertEqual(self.retry(turn_id, "review").status_code, 409)
+            finally:
+                release.set()
+            self.assertEqual(pending.result().status_code, 200)
+        self.review.invoke.assert_called_once()
+        self.assertEqual(self.database.execute("SELECT count(*) FROM corrections").fetchone(), (1,))
+
+    def test_stale_review_attempt_cannot_save_feedback(self):
+        self.review.invoke.side_effect = TimeoutError()
+        turn_id = self.submit().json()["user_message"]["id"]
+
+        def generate_review(messages):
+            self.database.execute(
+                """
+                UPDATE chat_turn_outcomes SET attempt_id = gen_random_uuid()
+                WHERE turn_id = %s AND component = 'review'
+                """,
+                (turn_id,),
+            )
+            return self.review.invoke.return_value
+
+        self.review.invoke.side_effect = generate_review
+        response = self.retry(turn_id, "review")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["detail"]["user_message"]["id"], turn_id)
+        self.assertEqual(self.database.execute("SELECT count(*) FROM corrections").fetchone(), (0,))
 
 
 class ChatMigrationTests(PostgresApiTestCase):
     migrations_through = "003"
 
-    def test_existing_messages_and_standalone_corrections_survive_upgrade(self):
+    def test_cutover_drops_legacy_messages_and_preserves_valid_standalone_corrections(self):
         user_id, request_id = uuid4(), uuid4()
         self.database.execute(
             "INSERT INTO users (id, provider_user_id) VALUES (%s, 'user_owner')", (user_id,),
@@ -461,19 +571,21 @@ class ChatMigrationTests(PostgresApiTestCase):
         self.database.execute(
             "INSERT INTO corrections "
             "(user_id, request_id, position, original, corrected, explanation, category) "
-            "VALUES (%s, %s, 0, 'gehen', 'gehe', 'Use first person singular.', 'grammar:conjugation')",
-            (user_id, request_id),
+            "VALUES (%s, %s, 0, 'gehen', 'gehe', 'Use first person singular.', 'grammar:conjugation'), "
+            "(%s, %s, 1, 'gehen', 'gehe', ' ', 'legacy')",
+            (user_id, request_id, user_id, request_id),
         )
 
-        migration = Path(__file__).resolve().parents[1] / "migrations" / "004_chat_turns.sql"
-        self.database.execute(migration.read_bytes())
+        migrations = Path(__file__).resolve().parents[1] / "migrations"
+        for migration in sorted(migrations.glob("*.sql")):
+            if migration.name.split("_", 1)[0] > self.migrations_through:
+                self.database.execute(migration.read_bytes())
         with TestClient(app, headers=signed_headers()) as client:
             transcript = client.get(f"/sessions/{session_id}").json()["transcript"]
-            self.assertEqual(transcript[0]["text"], "Hallo!")
-            self.assertNotIn("review", transcript[0])
+            self.assertEqual(transcript, [])
             review = client.post("/review", json={"request_id": str(request_id), "text": "Ich gehen."})
             self.assertEqual(review.status_code, 200)
-            self.assertEqual(review.json()["corrections"][0]["corrected"], "gehe")
+            self.assertEqual([item["corrected"] for item in review.json()["corrections"]], ["gehe"])
 
 
 class StorageConfigurationTests(unittest.TestCase):
