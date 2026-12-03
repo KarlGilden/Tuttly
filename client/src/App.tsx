@@ -1,10 +1,10 @@
 import { SignInButton, UserButton, useAuth } from '@clerk/react'
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { NavLink, Navigate, Route, Routes, useNavigate, useParams } from 'react-router'
-import { apiRequest } from './api'
-import type { Message, Session, SessionDetail, Turn } from './api'
+import { ApiError, apiRequest } from './api'
+import type { Component, Correction, Message, Session, SessionDetail, Turn } from './api'
 
 const sessionsKey = ['sessions']
 const sessionKey = (id: string) => ['sessions', id]
@@ -127,42 +127,102 @@ function SessionRoute() {
   return sessionId ? <Chat key={sessionId} sessionId={sessionId} /> : <Navigate to="/" replace />
 }
 
+type Submission = { id: string; text: string }
+type SaveNotice = Submission & {
+  savedMessage?: Message
+  status: 'checking' | 'refreshed' | 'unavailable'
+}
+
+function updateTurn(
+  queryClient: QueryClient, sessionId: string, turn: Turn, component?: Component,
+) {
+  queryClient.setQueryData<SessionDetail>(sessionKey(sessionId), (previous) => {
+    if (!previous) return previous
+    const turns = [...previous.turns]
+    const index = turns.findIndex((saved) => saved.user_message.id === turn.user_message.id)
+    if (index === -1) turns.push(turn)
+    else if (component === 'reply') turns[index] = { ...turns[index], reply: turn.reply }
+    else if (component === 'review') {
+      turns[index] = { ...turns[index], review: turn.review, corrections: turn.corrections }
+    } else {
+      turns[index] = { ...turn, ...turns[index] }
+    }
+    return { ...previous, turns }
+  })
+}
+
 function Chat({ sessionId }: { sessionId: string }) {
   const { getToken } = useAuth()
   const queryClient = useQueryClient()
   const [draft, setDraft] = useState('')
+  const [sendError, setSendError] = useState('')
+  const [notices, setNotices] = useState<SaveNotice[]>([])
   const transcript = useRef<HTMLOListElement>(null)
   const key = sessionKey(sessionId)
   const session = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => apiRequest<SessionDetail>(getToken, `/sessions/${encodeURIComponent(sessionId)}`, { signal }),
   })
+  async function reloadHistory() {
+    return (await session.refetch({ throwOnError: true })).data
+  }
+
+  async function reconcileSubmission(notice: SaveNotice) {
+    setNotices((current) => current.map((item) => item.id === notice.id ? { ...item, status: 'checking' } : item))
+    try {
+      const history = await reloadHistory()
+      const saved = notice.savedMessage
+      const turn = saved && history?.turns.find((item) => item.user_message.id === saved.id)
+      if (turn && turn.reply && turn.review) {
+        setNotices((current) => current.filter((item) => item.id !== notice.id))
+        return
+      }
+      setNotices((current) => current.map((item) => item.id === notice.id ? { ...item, status: 'refreshed' } : item))
+    } catch {
+      setNotices((current) => current.map((item) => item.id === notice.id ? { ...item, status: 'unavailable' } : item))
+    }
+  }
+
   const send = useMutation({
-    mutationFn: (text: string) => apiRequest<Turn>(getToken, '/chat', {
+    mutationFn: ({ text }: Submission) => apiRequest<Turn>(getToken, '/chat', {
       method: 'POST',
       body: { session_id: sessionId, text },
+      signal: AbortSignal.timeout(75_000),
     }),
     onSuccess: async (turn) => {
       await queryClient.cancelQueries({ queryKey: key, exact: true })
-      queryClient.setQueryData<SessionDetail>(key, (previous) => {
-        if (!previous) return previous
-        const messages = [turn.user_message, turn.assistant_message]
-        const newMessages = messages.filter((message) => !previous.transcript.some((saved) => saved.id === message.id))
-        return { ...previous, transcript: [...previous.transcript, ...newMessages] }
-      })
-      setDraft('')
+      updateTurn(queryClient, sessionId, turn)
       void queryClient.invalidateQueries({ queryKey: sessionsKey })
     },
+    onError: (error, submission) => {
+      if (error instanceof ApiError && [401, 403, 404, 422].includes(error.status)) {
+        setDraft(submission.text)
+        setSendError(error.message)
+        return
+      }
+      const notice: SaveNotice = {
+        ...submission, savedMessage: error instanceof ApiError ? error.savedMessage : undefined,
+        status: 'checking',
+      }
+      setNotices((current) => [...current, notice])
+      void reconcileSubmission(notice)
+      void queryClient.invalidateQueries({ queryKey: sessionsKey, exact: true })
+    },
   })
-  const messageCount = session.data?.transcript.length
+  const turns = session.data?.turns ?? []
+  const pending = send.isPending ? send.variables : undefined
+  const messageCount = turns.reduce((count, turn) => count + (turn.reply?.status === 'succeeded' ? 2 : 1), 0)
 
   useEffect(() => {
     if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight
-  }, [messageCount])
+  }, [messageCount, pending])
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (draft.trim() && !send.isPending) send.mutate(draft)
+    if (!draft.trim() || send.isPending) return
+    setSendError('')
+    setDraft('')
+    send.mutate({ id: crypto.randomUUID(), text: draft })
   }
 
   return (
@@ -178,11 +238,62 @@ function Chat({ sessionId }: { sessionId: string }) {
       {session.data && (
         <div className="mt-5 overflow-hidden rounded-lg border border-line bg-white">
           <ol ref={transcript} aria-label="Conversation" className="flex h-[min(52dvh,34rem)] min-h-52 flex-col gap-5 overflow-y-auto p-4 sm:p-6">
-            {session.data.transcript.length === 0 && <li className="text-muted">Say hello in German to begin.</li>}
-            {session.data.transcript.map((message) => <ChatMessage key={message.id} message={message} />)}
+            {turns.length === 0 && !pending && <li className="text-muted">Say hello in German to begin.</li>}
+            {turns.map((turn) => (
+              <Fragment key={turn.user_message.id}>
+                <ChatMessage key={`${turn.user_message.id}:user`} message={turn.user_message} corrections={turn.corrections} />
+                {turn.reply?.status === 'succeeded' && (
+                  <ChatMessage key={`${turn.reply.message.id}:assistant`} message={turn.reply.message} />
+                )}
+              </Fragment>
+            ))}
+            {pending && (
+              <>
+                <ChatMessage message={{ role: 'user', text: pending.text }} />
+                <li className="self-start rounded-lg bg-paper px-4 py-3">
+                  <div role="status">
+                    <span className="sr-only">Waiting for the reply and review…</span>
+                    <span aria-hidden="true" className="flex h-4 items-center gap-1">
+                      <span className="size-1.5 rounded-full bg-muted motion-safe:animate-bounce" />
+                      <span className="size-1.5 rounded-full bg-muted motion-safe:animate-bounce [animation-delay:120ms]" />
+                      <span className="size-1.5 rounded-full bg-muted motion-safe:animate-bounce [animation-delay:240ms]" />
+                    </span>
+                  </div>
+                </li>
+              </>
+            )}
           </ol>
+          <div className="space-y-3 border-t border-line p-4 empty:hidden">
+            {turns.map((turn) => (
+              <Fragment key={turn.user_message.id}>
+                <RetryControl sessionId={sessionId} turn={turn} component="reply" reloadHistory={reloadHistory} />
+                <RetryControl sessionId={sessionId} turn={turn} component="review" reloadHistory={reloadHistory} />
+              </Fragment>
+            ))}
+          </div>
           <form onSubmit={submit} className="border-t border-line p-4">
-            {send.error && <p className="mb-3 text-sm text-red-800" role="alert">{send.error.message}</p>}
+            {sendError && <p className="mb-3 text-sm text-red-800" role="alert">{sendError}</p>}
+            {notices.map((notice) => (
+              <div key={notice.id} className="mb-3 rounded-md bg-paper px-3 py-2 text-sm">
+                <p role="status">
+                  {notice.savedMessage ? 'Message saved. The reply or review could not be confirmed.' : 'Message save is unconfirmed.'}
+                  {notice.status === 'refreshed' && !notice.savedMessage && ' Check the refreshed conversation before sending again.'}
+                  {notice.status === 'unavailable' && ' History could not be reloaded.'}
+                  {notice.status === 'checking' && ' Checking saved history.'}
+                </p>
+                {!turns.some((turn) => turn.user_message.id === notice.savedMessage?.id) && (
+                  <p lang="de" className="mt-1 whitespace-pre-wrap wrap-anywhere">{notice.text}</p>
+                )}
+                <div className="mt-2 flex gap-3">
+                  <button type="button" className="underline" disabled={notice.status === 'checking'} onClick={() => void reconcileSubmission(notice)}>
+                    Check history
+                  </button>
+                  <button type="button" className="underline" onClick={() => setNotices((current) => current.filter((item) => item.id !== notice.id))}>
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            ))}
             <div className="flex flex-wrap items-end gap-3">
               <div className="min-w-36 flex-1">
                 <label htmlFor="message" className="mb-1 block text-sm font-medium">Message</label>
@@ -199,7 +310,6 @@ function Chat({ sessionId }: { sessionId: string }) {
                 {send.isPending ? 'Sending…' : 'Send'}
               </button>
             </div>
-            {send.isPending && <p role="status" className="mt-2 text-sm text-muted">Waiting for the reply…</p>}
           </form>
         </div>
       )}
@@ -207,9 +317,70 @@ function Chat({ sessionId }: { sessionId: string }) {
   )
 }
 
-function ChatMessage({ message }: { message: Message }) {
+function RetryControl({ sessionId, turn, component, reloadHistory }: {
+  sessionId: string
+  turn: Turn
+  component: Component
+  reloadHistory: () => Promise<SessionDetail | undefined>
+}) {
+  const { getToken } = useAuth()
+  const queryClient = useQueryClient()
+  const [check, setCheck] = useState<'checking' | 'unconfirmed' | null>(null)
+  const turnId = turn.user_message.id
+  const failed = turn[component]?.status === 'failed'
+
+  async function checkOutcome() {
+    setCheck('checking')
+    try {
+      const history = await reloadHistory()
+      const saved = history?.turns.find((item) => item.user_message.id === turnId)
+      setCheck(saved?.[component] ? null : 'unconfirmed')
+    } catch {
+      setCheck('unconfirmed')
+    }
+  }
+
+  const retry = useMutation({
+    mutationFn: () => apiRequest<Turn>(getToken, `/chat/${encodeURIComponent(turnId)}/retry/${component}`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(75_000),
+    }),
+    onSuccess: async (updated) => {
+      await queryClient.cancelQueries({ queryKey: sessionKey(sessionId), exact: true })
+      updateTurn(queryClient, sessionId, updated, component)
+    },
+    onError: () => { void checkOutcome() },
+  })
+
+  if (!failed && !retry.isPending && !check) return null
+
+  const label = component === 'reply' ? 'Reply' : 'Review'
+  return (
+    <div className="text-sm">
+      <p className="text-muted" role="status">
+        {retry.isPending ? `Retrying ${component}…`
+          : check === 'checking' ? `Checking saved ${component}…`
+            : check === 'unconfirmed' ? `${label} save is unconfirmed.` : `${label} unavailable.`}
+        {' '}<span lang="de">“{turn.user_message.text}”</span>
+      </p>
+      {check === 'unconfirmed' ? (
+        <button type="button" className="cursor-pointer underline" onClick={() => void checkOutcome()}>
+          Check history
+        </button>
+      ) : (
+        <button type="button" className="cursor-pointer underline disabled:cursor-default" disabled={retry.isPending || !!check} onClick={() => retry.mutate()}>
+          Retry {component}
+        </button>
+      )}
+    </div>
+  )
+}
+
+function ChatMessage({ message, corrections }: {
+  message: Pick<Message, 'role' | 'text'>
+  corrections?: Correction[]
+}) {
   const isUser = message.role === 'user'
-  const review = message.review
 
   return (
     <li className={`max-w-[92%] sm:max-w-[80%] ${isUser ? 'self-end' : 'self-start'}`}>
@@ -217,11 +388,11 @@ function ChatMessage({ message }: { message: Message }) {
         <div className="mb-1 text-xs font-semibold text-muted">{isUser ? 'You' : 'Tuttly'}</div>
         <p lang="de" className="whitespace-pre-wrap wrap-anywhere">{message.text}</p>
       </div>
-      {review?.status === 'failed' && <p className="mt-2 text-sm text-muted">Review was unavailable.</p>}
-      {review && review.corrections.length > 0 && (
+      {corrections?.length === 0 && <p className="mt-1 text-xs text-muted">Reviewed. No corrections.</p>}
+      {corrections && corrections.length > 0 && (
         <ul aria-label="Corrections" className="mt-2 space-y-3 border-l-2 border-brand pl-3 text-sm">
-          {review.corrections.map((correction, index) => (
-            <li key={index}>
+          {corrections.map((correction) => (
+            <li key={correction.id}>
               <p lang="de" className="wrap-anywhere">
                 <del className="text-muted">{correction.original}</del>{' → '}
                 <strong>{correction.corrected}</strong>

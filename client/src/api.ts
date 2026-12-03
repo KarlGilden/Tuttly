@@ -5,6 +5,7 @@ export type Session = {
 }
 
 export type Correction = {
+  id: string
   original: string
   corrected: string
   explanation: string
@@ -15,14 +16,28 @@ export type Message = {
   id: string
   role: 'user' | 'assistant'
   text: string
-  review?: {
-    status: 'succeeded' | 'failed'
-    corrections: Correction[]
-  }
+  created_at: string
 }
 
-export type SessionDetail = Session & { transcript: Message[] }
-export type Turn = { user_message: Message; assistant_message: Message }
+export type Component = 'reply' | 'review'
+export type Turn = {
+  user_message: Message
+  reply?: { status: 'succeeded'; message: Message } | { status: 'failed'; error: 'reply_generation_failed' }
+  review?: { status: 'succeeded' } | { status: 'failed'; error: 'review_generation_failed' }
+  corrections?: Correction[]
+}
+
+export type SessionDetail = Session & { turns: Turn[] }
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly savedMessage?: Message,
+  ) {
+    super(message)
+  }
+}
 
 export async function apiRequest<Result>(
   getToken: () => Promise<string | null>,
@@ -43,8 +58,13 @@ export async function apiRequest<Result>(
 
   if (!response.ok) {
     const body = await response.json().catch(() => null)
-    if (response.status === 401) throw new Error('Your sign-in expired. Sign in again to continue.')
-    throw new Error(typeof body?.detail === 'string' ? body.detail : 'The API could not complete the request.')
+    const detail = body?.detail
+    const message = response.status === 401
+      ? 'Your sign-in expired. Sign in again to continue.'
+      : typeof detail === 'string' ? detail
+        : detail?.code === 'chat_generation_unavailable' ? 'Chat generation is unavailable.'
+          : 'The API could not complete the request.'
+    throw new ApiError(message, response.status, detail?.user_message)
   }
   return response.json()
 }
