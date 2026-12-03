@@ -73,6 +73,55 @@ class PostgresApiTestCase(unittest.TestCase):
 
 
 class ChatTurnSchemaTests(PostgresApiTestCase):
+    def test_correction_links_validate_source_and_preserve_feedback_after_deletion(self):
+        owner_id, other_id = uuid4(), uuid4()
+        self.database.execute("INSERT INTO users (id) VALUES (%s), (%s)", (owner_id, other_id))
+        session_id = self.database.execute(
+            "INSERT INTO sessions (user_id) VALUES (%s) RETURNING id", (owner_id,)
+        ).fetchone()[0]
+        turns = self.database.execute(
+            """
+            INSERT INTO chat_turns (session_id, user_message)
+            VALUES (%s, 'Ich bin müde.'), (%s, 'Ich bin müde.')
+            RETURNING id
+            """,
+            (session_id, session_id),
+        ).fetchall()
+        turn_id, second_turn_id = (row[0] for row in turns)
+        insert_correction = """
+            INSERT INTO corrections (user_id, position, original, corrected, explanation, category)
+            VALUES (%s, 0, %s, 'war', 'Use the past tense.', %s)
+            RETURNING id
+        """
+        insert_link = "INSERT INTO chat_turn_corrections VALUES (%s, %s)"
+
+        with self.assertRaises(psycopg.errors.CheckViolation):
+            self.database.execute(insert_correction, (owner_id, "bin", "invalid"))
+        with self.assertRaises(psycopg.errors.CheckViolation):
+            self.database.execute(insert_correction, (owner_id, "\t", "grammar:tense"))
+        for user_id, original in ((other_id, "bin"), (owner_id, "Bin")):
+            correction_id = self.database.execute(
+                insert_correction, (user_id, original, "grammar:tense")
+            ).fetchone()[0]
+            with self.assertRaises(psycopg.errors.CheckViolation):
+                self.database.execute(insert_link, (turn_id, correction_id))
+
+        correction_id = self.database.execute(
+            insert_correction, (owner_id, "bin", "grammar:tense")
+        ).fetchone()[0]
+        self.database.execute(insert_link, (turn_id, correction_id))
+        with self.assertRaises(psycopg.errors.UniqueViolation):
+            self.database.execute(insert_link, (second_turn_id, correction_id))
+        self.database.execute("DELETE FROM sessions WHERE id = %s", (session_id,))
+        self.assertIsNone(self.database.execute(
+            "SELECT turn_id FROM chat_turn_corrections WHERE correction_id = %s", (correction_id,)
+        ).fetchone())
+        self.assertIsNotNone(self.database.execute(
+            "SELECT id FROM corrections WHERE id = %s", (correction_id,)
+        ).fetchone())
+        with self.assertRaises(psycopg.errors.ForeignKeyViolation):
+            self.database.execute("DELETE FROM users WHERE id = %s", (owner_id,))
+
     def test_turn_preserves_original_input_and_validates_reply_fields(self):
         user_id = self.database.execute(
             "INSERT INTO users (id, provider_user_id) VALUES (%s, 'turn-owner') RETURNING id",
