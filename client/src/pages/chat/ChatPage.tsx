@@ -1,3 +1,4 @@
+import { CorrectedBubble } from "./CorrectedBubble";
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { NavLink, useNavigate, useParams } from "react-router";
@@ -453,46 +454,26 @@ function ChatMessage({
 	corrections?: Correction[];
 }) {
 	const isUser = message.role === "user";
+	const marked = isUser && !!corrections?.length;
+	const content = (
+		<>
+			<span className="mb-1 flex items-center justify-between gap-3 text-xs font-semibold text-muted-foreground">
+				{isUser ? "You" : "Tuttly"}
+				{marked && <span aria-hidden="true" className="grid size-4 place-items-center rounded-full border border-destructive font-bold text-destructive">!</span>}
+			</span>
+			<span lang="de" className="block whitespace-pre-wrap wrap-anywhere">{message.text}</span>
+		</>
+	);
 
 	return (
-		<li
-			className={`max-w-[92%] sm:max-w-[80%] ${isUser ? "self-end" : "self-start"}`}
-		>
-			<div
-				className={`rounded-lg px-4 py-3 ${isUser ? "bg-secondary" : "bg-muted"}`}
-			>
-				<div className="mb-1 text-xs font-semibold text-muted-foreground">
-					{isUser ? "You" : "Tuttly"}
-				</div>
-				<p lang="de" className="whitespace-pre-wrap wrap-anywhere">
-					{message.text}
-				</p>
-			</div>
-			{corrections?.length === 0 && (
-				<p className="mt-1 text-xs text-muted-foreground">
-					Reviewed. No corrections.
-				</p>
-			)}
-			{corrections && corrections.length > 0 && (
-				<ul
-					aria-label="Corrections"
-					className="mt-2 space-y-3 border-l-2 border-primary pl-3 text-sm"
-				>
-					{corrections.map((correction) => (
-						<li key={correction.id}>
-							<p lang="de" className="wrap-anywhere">
-								<del className="text-muted-foreground">
-									{correction.original}
-								</del>
-								{" → "}
-								<strong>{correction.corrected}</strong>
-							</p>
-							<p className="mt-0.5 text-muted-foreground">
-								{correction.explanation}
-							</p>
-						</li>
-					))}
-				</ul>
+		<li className={`max-w-[92%] sm:max-w-[80%] ${isUser ? "self-end" : "self-start"}`}>
+			{marked ? (
+				<CorrectedBubble corrections={corrections}>
+					{content}
+					<span className="sr-only">View corrections ({corrections.length})</span>
+				</CorrectedBubble>
+			) : (
+				<div className={`rounded-lg px-4 py-3 ${isUser ? "bg-secondary" : "bg-muted"}`}>{content}</div>
 			)}
 		</li>
 	);
