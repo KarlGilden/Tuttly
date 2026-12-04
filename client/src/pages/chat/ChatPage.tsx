@@ -28,12 +28,12 @@ const dateFormat = new Intl.DateTimeFormat(undefined, {
 export function ChatPage() {
 	const { sessionId, iso = DEFAULT_LANGUAGE_ISO } = useParams();
 	return (
-		<main className="mx-auto grid max-w-6xl md:grid-cols-[17rem_1fr]">
+		<main className="mx-auto grid min-h-0 w-full max-w-6xl flex-1 grid-rows-[auto_minmax(0,1fr)] md:grid-cols-[17rem_minmax(0,1fr)] md:grid-rows-1">
 			<SessionList chatPath={paths.chat(iso)} />
 			{sessionId ? (
 				<Chat key={sessionId} sessionId={sessionId} />
 			) : (
-				<section className="px-5 py-10 sm:px-8">
+				<section className="min-h-0 overflow-y-auto px-5 py-6 sm:px-8">
 					<h1 className="font-display text-3xl font-semibold">
 						German practice
 					</h1>
@@ -52,8 +52,8 @@ function SessionList({ chatPath }: { chatPath: string }) {
 	const createSession = useCreateSession();
 
 	return (
-		<aside className="min-w-0 border-b border-border px-5 py-6 md:border-r md:border-b-0 md:px-6">
-			<div className="mb-4 flex flex-wrap items-center justify-between gap-3 md:block">
+		<aside className="flex max-h-[30dvh] min-h-0 min-w-0 flex-col overflow-y-auto border-b border-border px-5 py-3 md:max-h-none md:border-r md:border-b-0 md:px-6 md:py-6">
+			<div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-3 md:block">
 				<h2 className="text-lg font-semibold">Sessions</h2>
 				<button
 					type="button"
@@ -98,7 +98,7 @@ function SessionList({ chatPath }: { chatPath: string }) {
 			)}
 			<nav
 				aria-label="Sessions"
-				className="max-h-40 overflow-auto md:max-h-[65dvh]"
+				className="min-h-0 overflow-y-auto overscroll-contain md:flex-1"
 			>
 				<ul className="space-y-1">
 					{sessions?.data?.map((session) => (
@@ -204,7 +204,7 @@ function Chat({ sessionId }: { sessionId: string }) {
 	}
 
 	return (
-		<section className="min-w-0 px-5 py-7 sm:px-8">
+		<section className="flex min-h-0 min-w-0 flex-col overflow-y-auto px-5 py-4 sm:px-8 md:py-6">
 			<h1 className="text-3xl font-semibold tracking-tight">German practice</h1>
 			{session.isPending && (
 				<p className="mt-4 text-muted-foreground" role="status">
@@ -224,11 +224,11 @@ function Chat({ sessionId }: { sessionId: string }) {
 				</p>
 			)}
 			{session.data && (
-				<div className="mt-5 overflow-hidden rounded-lg border border-border bg-card">
+				<div className="mt-3 flex min-h-0 flex-1 flex-col">
 					<ol
 						ref={transcript}
 						aria-label="Conversation"
-						className="flex h-[min(52dvh,34rem)] min-h-52 flex-col gap-5 overflow-y-auto p-4 sm:p-6"
+						className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain py-3"
 					>
 						{turns.length === 0 && !pending && (
 							<li className="text-muted-foreground">
@@ -271,7 +271,7 @@ function Chat({ sessionId }: { sessionId: string }) {
 							</>
 						)}
 					</ol>
-					<div className="space-y-3 border-t border-border p-4 empty:hidden">
+					<div className="max-h-[20%] shrink-0 space-y-3 overflow-y-auto py-2 empty:hidden">
 						{turns.map((turn) => (
 							<Fragment key={turn.user_message.id}>
 								<RetryControl
@@ -289,7 +289,7 @@ function Chat({ sessionId }: { sessionId: string }) {
 							</Fragment>
 						))}
 					</div>
-					<form onSubmit={submit} className="border-t border-border p-4">
+					<form onSubmit={submit} className="max-h-[50%] shrink-0 overflow-y-auto border-t border-border pt-3">
 						{sendError && (
 							<p className="mb-3 text-sm text-destructive" role="alert">
 								{sendError}
@@ -358,7 +358,7 @@ function Chat({ sessionId }: { sessionId: string }) {
 									value={draft}
 									onChange={(event) => setDraft(event.target.value)}
 									readOnly={send.isPending}
-									className="block w-full resize-y rounded-md border border-border px-3 py-2"
+									className="block w-full resize-none rounded-md border border-input bg-card px-3 py-2"
 								/>
 							</div>
 							<button
