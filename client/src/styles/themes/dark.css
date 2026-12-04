@@ -1,0 +1,21 @@
+[data-theme="dark"] {
+  --background: oklch(0.18 0.02 165);
+  --foreground: oklch(0.92 0.012 164);
+  --card: oklch(0.22 0.022 165);
+  --card-foreground: oklch(0.92 0.012 164);
+  --primary: oklch(0.72 0.08 164);
+  --primary-foreground: oklch(0.16 0.025 165);
+  --secondary: oklch(0.29 0.035 164);
+  --secondary-foreground: oklch(0.91 0.014 164);
+  --muted: oklch(0.26 0.022 165);
+  --muted-foreground: oklch(0.7 0.025 164);
+  --accent: oklch(0.68 0.07 230);
+  --accent-foreground: oklch(0.16 0.03 230);
+  --destructive: oklch(0.68 0.13 28);
+  --destructive-foreground: oklch(0.16 0.02 28);
+  --border: oklch(0.35 0.035 164);
+  --input: oklch(0.39 0.038 164);
+  --ring: oklch(0.76 0.085 164);
+  --radius: 0.4rem;
+  color-scheme: dark;
+}

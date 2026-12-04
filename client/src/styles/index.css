@@ -1,0 +1,65 @@
+@import "tailwindcss";
+@import "./tokens.css";
+@import "./themes/light.css";
+@import "./themes/dark.css";
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
+
+  html {
+    --font-body: Nunito, "Segoe UI", sans-serif;
+    --font-heading: var(--font-body);
+    background: var(--background);
+  }
+
+  body {
+    min-width: 20rem;
+    min-height: 100vh;
+    margin: 0;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-body);
+    line-height: 1.5;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button,
+  input,
+  select {
+    font: inherit;
+  }
+
+  ::selection {
+    background: var(--accent);
+    color: var(--accent-foreground);
+  }
+}
+
+@layer utilities {
+  .word-selection-item {
+    content-visibility: auto;
+    contain-intrinsic-size: 0 6rem;
+  }
+
+  .review-entry-item {
+    content-visibility: auto;
+    contain-intrinsic-size: 0 6.5rem;
+  }
+}
+
+@layer base {
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-ring;
+  }
+}
+
+@layer components {
+  .action {
+    @apply inline-flex cursor-pointer items-center justify-center rounded-md bg-primary px-4 py-2 font-semibold text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-55;
+  }
+}

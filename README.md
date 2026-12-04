@@ -80,8 +80,10 @@ npm run dev
 ```
 
 Open [http://localhost:5173](http://localhost:5173), sign in, and select
-**New session**. Vite forwards `/api` requests to the local server on port 8000.
-Set `TUTTLY_API_ORIGIN` in `client/.env.local` if the server runs elsewhere.
+**New session**. The browser calls FastAPI directly at `http://127.0.0.1:8000`.
+For a different server, set `VITE_API_BASE_URL` in `client/.env.local` to its base URL.
+FastAPI allows cross-origin requests from the frontend origins in
+`CLERK_AUTHORIZED_PARTIES`. Restart the API after changing that list.
 Run `npm run build` from `client` to type-check and build the frontend.
 
 ## Server tests and console

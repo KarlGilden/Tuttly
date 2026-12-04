@@ -14,6 +14,14 @@ class BearerRequest:
     headers: dict[str, str]
 
 
+def authorized_party_origins() -> list[str]:
+    return [
+        origin.strip()
+        for origin in os.getenv("CLERK_AUTHORIZED_PARTIES", "").split(",")
+        if origin.strip()
+    ]
+
+
 def require_provider_user_id(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> str:
@@ -27,11 +35,7 @@ def require_provider_user_id(
 
     jwt_key = os.getenv("CLERK_JWT_KEY", "").strip().replace("\\n", "\n")
     issuer = os.getenv("CLERK_ISSUER", "").strip()
-    origins = [
-        origin.strip()
-        for origin in os.getenv("CLERK_AUTHORIZED_PARTIES", "").split(",")
-        if origin.strip()
-    ]
+    origins = authorized_party_origins()
     if not jwt_key or not issuer or not origins:
         raise HTTPException(status_code=503, detail="Authentication is unavailable")
 
