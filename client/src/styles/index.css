@@ -11,7 +11,7 @@
   }
 
   html {
-    --font-body: Nunito, "Segoe UI", sans-serif;
+    --font-body: "DM Sans", "Segoe UI", sans-serif;
     --font-heading: var(--font-body);
     background: var(--background);
   }

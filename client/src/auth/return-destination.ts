@@ -6,7 +6,7 @@ const INTERNAL_ORIGIN = "https://langstore.invalid";
 const UNSAFE_CHARACTERS = /[\\\u0000-\u001f\u007f]/;
 
 function isSignInPath(pathname: string): boolean {
-	return pathname === paths.signIn || pathname.startsWith(`${paths.signIn}/`);
+	return [paths.signIn, "/sign-in"].some((path) => pathname === path || pathname.startsWith(`${path}/`));
 }
 
 export function validateReturnDestination(value: string | null): string {

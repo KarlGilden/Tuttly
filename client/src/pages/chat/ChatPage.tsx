@@ -30,7 +30,7 @@ export function ChatPage() {
 	const { sessionId, iso = DEFAULT_LANGUAGE_ISO } = useParams();
 	return (
 		<main className="mx-auto grid min-h-0 w-full max-w-6xl flex-1 grid-rows-[auto_minmax(0,1fr)] md:grid-cols-[17rem_minmax(0,1fr)] md:grid-rows-1">
-			<SessionList chatPath={paths.chat(iso)} />
+			<SessionList iso={iso} />
 			{sessionId ? (
 				<Chat key={sessionId} sessionId={sessionId} />
 			) : (
@@ -47,7 +47,7 @@ export function ChatPage() {
 	);
 }
 
-function SessionList({ chatPath }: { chatPath: string }) {
+function SessionList({ iso }: { iso: string }) {
 	const navigate = useNavigate();
 	const sessions = useSessions();
 	const createSession = useCreateSession();
@@ -64,7 +64,7 @@ function SessionList({ chatPath }: { chatPath: string }) {
 						createSession.mutate(undefined, {
 							onSuccess: (session) =>
 								navigate(
-									`${chatPath}/sessions/${encodeURIComponent(session.id)}`,
+									paths.conversation(iso, session.id),
 								),
 						})
 					}
@@ -105,7 +105,7 @@ function SessionList({ chatPath }: { chatPath: string }) {
 					{sessions?.data?.map((session) => (
 						<li key={session.id}>
 							<NavLink
-								to={`${chatPath}/sessions/${encodeURIComponent(session.id)}`}
+								to={paths.conversation(iso, session.id)}
 								className="block rounded-md px-3 py-2 text-sm hover:bg-card aria-[current=page]:bg-secondary aria-[current=page]:font-semibold"
 							>
 								{dateFormat.format(new Date(session.created_at))}
