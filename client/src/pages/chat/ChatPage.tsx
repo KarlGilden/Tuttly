@@ -254,7 +254,7 @@ function Chat({ sessionId }: { sessionId: string }) {
 						{pending && (
 							<>
 								<ChatMessage message={{ role: "user", text: pending.text }} />
-								<li className="self-start rounded-lg bg-muted px-4 py-3">
+								<li className="self-start rounded-3xl rounded-bl-md bg-muted px-5 py-3">
 									<div role="status">
 										<span className="sr-only">
 											Waiting for the reply and review…
@@ -345,29 +345,33 @@ function Chat({ sessionId }: { sessionId: string }) {
 								</div>
 							</div>
 						))}
-						<div className="flex flex-wrap items-end gap-3">
-							<div className="min-w-36 flex-1">
-								<label
-									htmlFor="message"
-									className="mb-1 block text-sm font-medium"
-								>
-									Message
-								</label>
-								<textarea
-									id="message"
-									rows={2}
-									value={draft}
-									onChange={(event) => setDraft(event.target.value)}
-									readOnly={send.isPending}
-									className="block w-full resize-none rounded-md border border-input bg-card px-3 py-2"
-								/>
-							</div>
+						<div className="flex items-end gap-2 rounded-3xl border border-input bg-card p-1 focus-within:border-ring">
+							<textarea
+								aria-label="Message"
+								aria-describedby="composer-shortcuts"
+								enterKeyHint="send"
+								rows={1}
+								value={draft}
+								onChange={(event) => setDraft(event.target.value)}
+								onKeyDown={(event) => {
+									if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+									event.preventDefault();
+									if (!event.repeat) event.currentTarget.form?.requestSubmit();
+								}}
+								readOnly={send.isPending}
+								className="field-sizing-content max-h-32 min-h-11 min-w-0 flex-1 resize-none bg-transparent py-2.5 pl-4 pr-1 leading-6 focus:outline-none"
+							/>
+							<span id="composer-shortcuts" className="sr-only">Enter to send. Shift and Enter for a new line.</span>
 							<button
 								type="submit"
-								className="action"
+								aria-label="Send message"
+								title="Send message"
+								className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full bg-primary text-primary-foreground hover:bg-primary/90 focus-visible:outline-offset-0 disabled:cursor-default disabled:bg-muted disabled:text-muted-foreground"
 								disabled={send.isPending || !draft.trim()}
 							>
-								{send.isPending ? "Sending…" : "Send"}
+								<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-5">
+									<path d="M12 19V5m-7 7 7-7 7 7" />
+								</svg>
 							</button>
 						</div>
 					</form>
@@ -473,7 +477,7 @@ function ChatMessage({
 					<span className="sr-only">View corrections ({corrections.length})</span>
 				</CorrectedBubble>
 			) : (
-				<div className={`rounded-lg px-4 py-3 ${isUser ? "bg-secondary" : "bg-muted"}`}>{content}</div>
+				<div className={`rounded-3xl px-5 py-3 ${isUser ? "rounded-br-md bg-secondary" : "rounded-bl-md bg-muted"}`}>{content}</div>
 			)}
 		</li>
 	);

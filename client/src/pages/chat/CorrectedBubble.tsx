@@ -12,7 +12,7 @@ export function CorrectedBubble({ corrections, children }: { corrections: Correc
 	}, [open]);
 	return (
 		<>
-			<button ref={trigger} type="button" className="cursor-pointer rounded-lg bg-secondary px-4 py-3 text-start hover:bg-secondary/75" popoverTarget={id} aria-haspopup="dialog">{children}</button>
+			<button ref={trigger} type="button" className="cursor-pointer rounded-3xl rounded-br-md bg-secondary px-5 py-3 text-start hover:bg-secondary/75" popoverTarget={id} aria-haspopup="dialog">{children}</button>
 			<div ref={popup} id={id} popover="auto" role="dialog" aria-label="Message corrections"
 				onBeforeToggle={(event) => {
 					if (event.newState !== "open" || !trigger.current) return;
